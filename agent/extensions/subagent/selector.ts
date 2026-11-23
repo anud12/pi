@@ -1,0 +1,65 @@
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { discoverAgents, type AgentConfig } from "./agents.ts";
+
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export function registerAgentSelector(pi: ExtensionAPI): () => string | undefined {
+  // Delegated processes already receive their own prompt and permission identity.
+  let selected: AgentConfig | undefined = process.env.PI_PERMISSION_AGENT
+    ? undefined
+    : discoverAgents(".", "user").agents.find((agent) => agent.name === "blank");
+  let originalTools: string[] | undefined;
+
+  pi.on("session_start", async (_event, ctx) => {
+    if (selected) ctx.ui.setStatus("selected-agent", `agent: ${selected.name}`);
+  });
+
+  pi.on("before_agent_start", async (event) => {
+    if (selected) event.systemPromptOptions.sections.selected_agent = selected.systemPrompt;
+    else delete event.systemPromptOptions.sections.selected_agent;
+  });
+
+  pi.registerCommand("agent", {
+    description: "Choose an agent for the current session", 
+    handler: async (args, ctx) => {
+      const agents = discoverAgents(ctx.cwd, "user").agents;
+      let name = args.trim();
+      if (!name) {
+        if (!ctx.hasUI) {
+          ctx.ui.notify(`Available agents: ${agents.map((agent) => agent.name).join(", ")}`, "info");
+          return;
+        }
+        name = (await ctx.ui.select("Select agent", agents.map((agent) => agent.name))) ?? "";
+      }
+      if (!name) return;
+      const agent = agents.find((candidate) => candidate.name === name);
+      if (!agent) {
+        ctx.ui.notify(`Unknown agent: ${name}. Available: ${agents.map((item) => item.name).join(", ")}`, "error");
+        return;
+      }
+      if (agent.model) {
+        const slash = agent.model.indexOf("/");
+        const provider = agent.model.slice(0, slash);
+        let reference = agent.model.slice(slash + 1);
+        const lastColon = reference.lastIndexOf(":");
+        const suffix = lastColon >= 0 ? reference.slice(lastColon + 1) : "";
+        if (THINKING_LEVELS.has(suffix)) reference = reference.slice(0, lastColon);
+        const model = ctx.modelRegistry.getAvailable().find((item) =>
+          item.provider === provider && (item.id === reference || item.name === reference),
+        );
+        if (!model || !await pi.setModel(model)) {
+          ctx.ui.notify(`Model unavailable for ${agent.name}: ${agent.model}`, "error");
+          return;
+        }
+        if (THINKING_LEVELS.has(suffix)) pi.setThinkingLevel(suffix as ThinkingLevel);
+      }
+      originalTools ??= pi.getActiveTools();
+      pi.setActiveTools(agent.tools ?? originalTools);
+      selected = agent;
+      ctx.ui.setStatus("selected-agent", `agent: ${agent.name}`);
+      ctx.ui.notify(`Selected agent: ${agent.name}`, "info");
+    },
+  });
+  return () => selected?.name;
+}

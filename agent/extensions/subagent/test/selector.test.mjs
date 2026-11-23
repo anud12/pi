@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { registerAgentSelector } from "../selector.ts";
+
+function harness() {
+  const hooks = {};
+  const commands = {};
+  let tools = ["read", "bash", "write", "subagent"];
+  let model;
+  let thinking;
+  const pi = {
+    on: (name, handler) => { hooks[name] = handler; },
+    registerCommand: (name, options) => { commands[name] = options.handler; },
+    getActiveTools: () => [...tools],
+    setActiveTools: (next) => { tools = [...next]; },
+    setModel: async (next) => { model = next; return true; },
+    setThinkingLevel: (next) => { thinking = next; },
+  };
+  const available = [{ provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" }];
+  const ctx = {
+    cwd: ".", hasUI: true,
+    modelRegistry: { getAvailable: () => available },
+    ui: { notify() {}, setStatus() {}, select: async () => undefined },
+  };
+  registerAgentSelector(pi);
+  return { hooks, commands, ctx, getTools: () => tools, getModel: () => model, getThinking: () => thinking };
+}
+
+test("blank is selected initially and restores tools after selecting another agent", async () => {
+  const h = harness();
+  const initial = { systemPromptOptions: { sections: {} } };
+  await h.hooks.before_agent_start(initial);
+  assert.match(initial.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
+  await h.commands.agent("project-inspect", h.ctx);
+  assert.equal(h.getModel().id, "gpt-6-luna");
+  assert.equal(h.getThinking(), "off");
+  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  const event = { systemPromptOptions: { sections: {} } };
+  await h.hooks.before_agent_start(event);
+  assert.match(event.systemPromptOptions.sections.selected_agent, /inspection agent/);
+  await h.commands.agent("blank", h.ctx);
+  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  const next = { systemPromptOptions: { sections: {} } };
+  await h.hooks.before_agent_start(next);
+  assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
+});
+
+test("delegated processes retain their own agent identity", async () => {
+  const previous = process.env.PI_PERMISSION_AGENT;
+  process.env.PI_PERMISSION_AGENT = "project-inspect";
+  try {
+    const h = harness();
+    const event = { systemPromptOptions: { sections: {} } };
+    await h.hooks.before_agent_start(event);
+    assert.equal(event.systemPromptOptions.sections.selected_agent, undefined);
+  } finally {
+    if (previous === undefined) delete process.env.PI_PERMISSION_AGENT;
+    else process.env.PI_PERMISSION_AGENT = previous;
+  }
+});
+
+test("an unavailable model leaves the current agent and tools unchanged", async () => {
+  const h = harness();
+  await h.commands.agent("project-dispatch", h.ctx);
+  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  const event = { systemPromptOptions: { sections: {} } };
+  await h.hooks.before_agent_start(event);
+  assert.match(event.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
+});

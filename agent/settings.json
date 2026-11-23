@@ -1,0 +1,14 @@
+{
+  "enabledModels": [
+    "openai/gpt-6.1-terra",
+    "openai/gpt-6-luna",
+    "local-llama/**",
+    "local-llama-thinking/**"
+  ],
+  "lastChangelogVersion": "1.6.0",
+  "deviceId": "8978c8ca-9033-4864-9f78-8134c61528da",
+  "terminal": {
+    "showTerminalProgress": false
+  },
+  "cacheWarming": "streaming"
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "local-llama": {
+      "baseUrl": "http://192.168.1.10:1234/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "models": [
+        {
+          "id": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "name": "192.168.1.10",
+          "contextWindow": 185000,
+          "maxTokens": 16384,
+          "samplingParams": {
+            "chat_template_kwargs": { "enable_thinking": false },
+            "thinking_budget_tokens": 0
+          }
+        }
+      ]
+    },
+    "local-llama-thinking": {
+      "baseUrl": "http://192.168.1.10:1234/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "models": [
+        {
+          "id": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "name": "192.168.1.10_thinking",
+          "reasoning": true,
+          "contextWindow": 170000,
+          "maxTokens": 16384,
+          "samplingParams": {
+            "chat_template_kwargs": { "enable_thinking": true },
+            "thinking_budget_tokens": 8192
+          },
+          "compat": { "supportsReasoningEffort": false }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# Default-deny: track only the listed Pi configuration and extension source.
+/*
+!/.gitignore
+!/agent/
+/agent/*
+!/agent/settings.json
+!/agent/models.json
+!/agent/permissions.json
+!/agent/extensions/
+
+# Allow source and package metadata in extensions, not runtime data or dependencies.
+/agent/extensions/**/*
+!/agent/extensions/**/*.ts
+!/agent/extensions/**/*.mjs
+!/agent/extensions/**/*.md
+!/agent/extensions/**/package.json
+!/agent/extensions/subagent/settings.json
+!/agent/extensions/**/
+/agent/extensions/**/node_modules/
+/agent/extensions/**/.env*
+/agent/extensions/**/auth.json
+/agent/extensions/**/credentials*
+/agent/extensions/**/secrets*

@@ -1,0 +1,5 @@
+{
+  "rules": [
+    { "kind": "subagent", "agent": "agent-config", "action": "allow" }
+  ]
+}
