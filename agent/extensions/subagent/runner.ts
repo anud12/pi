@@ -7,6 +7,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue, type JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
+import { canonicalCwd, localTrustKey, LOCAL_TRUST_ENV } from "./local-trust.ts";
 
 export async function mapWithConcurrencyLimit<TIn, TOut>(
 	items: TIn[],
@@ -72,19 +73,23 @@ interface ProcessOutcome {
 	spawnError?: Error;
 }
 
-interface ResolvedAgent {
+export interface ResolvedAgent {
 	agent?: AgentConfig;
 	available: AgentConfig[];
 	cwd: string;
+	errors: string[];
+	projectApprovalKey?: string;
 }
 
-export function resolveAgent(defaultCwd: string, scope: AgentScope, name: string, cwd?: string): ResolvedAgent {
+export async function resolveAgent(defaultCwd: string, scope: AgentScope, name: string, cwd?: string, projectCodeApproved = false): Promise<ResolvedAgent> {
 	const effectiveCwd = path.resolve(defaultCwd, cwd ?? ".");
-	const discovery = discoverAgents(effectiveCwd, scope);
+	const discovery = await discoverAgents(effectiveCwd, scope, undefined, { allowProjectCode: projectCodeApproved });
 	return {
 		agent: discovery.agents.find((candidate) => candidate.name === name),
 		available: discovery.agents,
 		cwd: effectiveCwd,
+		errors: discovery.errors,
+		projectApprovalKey: projectCodeApproved ? localTrustKey(effectiveCwd) : undefined,
 	};
 }
 
@@ -249,7 +254,16 @@ export async function runSingleAgent(
 			try {
 				proc = spawn(invocation.command, invocation.args, {
 					cwd: effectiveCwd,
-					env: { ...process.env, PI_PERMISSIONS_ROOT: dispatchDefaults.permissionsRoot, PI_PERMISSION_AGENT: agentName },
+					env: {
+						...process.env,
+						PI_PERMISSIONS_ROOT: agent.source === "project" ? canonicalCwd(effectiveCwd) : dispatchDefaults.permissionsRoot,
+						PI_PERMISSION_AGENT: agentName,
+						PI_PERMISSION_AGENT_SOURCE: agent.source,
+						PI_PERMISSION_AGENT_PERMISSIONS: JSON.stringify(agent.permissions ?? []),
+						// Never propagate an approval for a different task cwd.
+						[LOCAL_TRUST_ENV]: resolvedAgent.projectApprovalKey,
+						PI_PROJECT_TRUSTED: undefined,
+					},
 					shell: false,
 					stdio: ["ignore", "pipe", "pipe"],
 				});

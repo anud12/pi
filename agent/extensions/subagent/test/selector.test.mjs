@@ -18,12 +18,12 @@ function harness() {
   };
   const available = [{ provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" }];
   const ctx = {
-    cwd: ".", hasUI: true,
+    cwd: ".", hasUI: true, isProjectTrusted: () => false,
     modelRegistry: { getAvailable: () => available },
     ui: { notify() {}, setStatus() {}, select: async () => undefined },
   };
-  registerAgentSelector(pi);
-  return { hooks, commands, ctx, getTools: () => tools, getModel: () => model, getThinking: () => thinking };
+  const getSelected = registerAgentSelector(pi, async () => true);
+  return { hooks, commands, ctx, getSelected, getTools: () => tools, getModel: () => model, getThinking: () => thinking };
 }
 
 test("blank is selected initially and restores tools after selecting another agent", async () => {
@@ -33,7 +33,7 @@ test("blank is selected initially and restores tools after selecting another age
   assert.match(initial.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
   await h.commands.agent("project-inspect", h.ctx);
   assert.equal(h.getModel().id, "gpt-6-luna");
-  assert.equal(h.getThinking(), "off");
+  assert.equal(h.getThinking(), h.getSelected().model.split(":").at(-1));
   assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(event);

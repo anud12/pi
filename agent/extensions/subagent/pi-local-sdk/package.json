@@ -1,0 +1,15 @@
+{
+  "name": "@acriha/pi-local",
+  "version": "0.1.0",
+  "description": "Local agent declaration helpers for the Pi subagent extension",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"]
+}

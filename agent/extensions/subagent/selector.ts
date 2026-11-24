@@ -1,14 +1,15 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { discoverAgents, type AgentConfig } from "./agents.ts";
+import { discoverAgents, embeddedAgents, type AgentConfig } from "./agents.ts";
+import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
-export function registerAgentSelector(pi: ExtensionAPI): () => string | undefined {
+export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthorizer): () => AgentConfig | undefined {
   // Delegated processes already receive their own prompt and permission identity.
   let selected: AgentConfig | undefined = process.env.PI_PERMISSION_AGENT
     ? undefined
-    : discoverAgents(".", "user").agents.find((agent) => agent.name === "blank");
+    : embeddedAgents().find((agent) => agent.name === "blank");
   let originalTools: string[] | undefined;
 
   pi.on("session_start", async (_event, ctx) => {
@@ -23,7 +24,24 @@ export function registerAgentSelector(pi: ExtensionAPI): () => string | undefine
   pi.registerCommand("agent", {
     description: "Choose an agent for the current session", 
     handler: async (args, ctx) => {
-      const agents = discoverAgents(ctx.cwd, "user").agents;
+      let allowed = false;
+      const local = await discoverAgents(ctx.cwd, "user");
+      if (local.projectAgentsDir) {
+        try {
+          const key = localTrustKey(ctx.cwd);
+          allowed = await authorize(ctx.cwd, ctx);
+          if (allowed && localTrustKey(ctx.cwd) !== key) throw new Error("Project-local directory changed during approval");
+        } catch (error) {
+          allowed = false;
+          ctx.ui.notify(`Cannot authorize project-local code: ${error instanceof Error ? error.message : String(error)}`, "error");
+        }
+        if (!allowed) ctx.ui.notify("Project-local code not approved; showing built-in agents only.", "warning");
+      }
+      const discovery = await discoverAgents(ctx.cwd, allowed ? "both" : "user", undefined, { allowProjectCode: allowed });
+      const agents = discovery.agents;
+      if (discovery.errors.length > 0) {
+        ctx.ui.notify(`Project-local package errors: ${discovery.errors.join(" | ")}`, "error");
+      }
       let name = args.trim();
       if (!name) {
         if (!ctx.hasUI) {
@@ -61,5 +79,5 @@ export function registerAgentSelector(pi: ExtensionAPI): () => string | undefine
       ctx.ui.notify(`Selected agent: ${agent.name}`, "info");
     },
   });
-  return () => selected?.name;
+  return () => selected;
 }

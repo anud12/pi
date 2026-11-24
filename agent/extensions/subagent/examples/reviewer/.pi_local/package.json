@@ -1,0 +1,12 @@
+{
+  "name": "example-pi-local-agents",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "entry": "./src/index.ts"
+  },
+  "dependencies": {
+    "@acriha/pi-local": "file:../../../pi-local-sdk"
+  }
+}

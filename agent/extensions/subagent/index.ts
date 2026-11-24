@@ -4,7 +4,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { type AgentPermission, type AgentScope, discoverAgents, embeddedAgents } from "./agents.ts";
+import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
 import { resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
@@ -37,7 +38,7 @@ const ChainItem = Type.Object({
 });
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
-	description: 'Use "user" or "both" for embedded agents; "project" has no agents.',
+	description: 'Use "user" for built-in agents, "project" for local agents, or "both" for both.',
 	default: "user",
 });
 
@@ -48,13 +49,14 @@ const SubagentParams = Type.Object({
 	chain: Type.Optional(Type.Array(ChainItem, { description: "Array of {agent, task} for sequential execution" })),
 	agentScope: Type.Optional(AgentScopeSchema),
 	confirmProjectAgents: Type.Optional(
-		Type.Boolean({ description: "Prompt before running project-local agents. Default: true.", default: true }),
+		Type.Boolean({ description: "Deprecated: local code always requires user approval.", default: true }),
 	),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process (single mode)" })),
 });
 
 export default function (pi: ExtensionAPI) {
-	const getSelectedAgent = registerAgentSelector(pi);
+	const authorize = createLocalTrust();
+	const getSelectedAgent = registerAgentSelector(pi, authorize);
 	registerPermissions(pi, getSelectedAgent);
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
@@ -69,20 +71,21 @@ export default function (pi: ExtensionAPI) {
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
-			"Agent definitions are embedded in the extension; project-local agent files are not loaded.",
+			"Built-in agents are embedded in the extension; project-local agents come from the project's .pi_local package (agentScope \"both\" or \"project\").",
 		].join(" "),
 		parameters: SubagentParams,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			const agentScope: AgentScope = params.agentScope ?? "user";
+			const agentScope: AgentScope = (params.agentScope as AgentScope | undefined) ?? "user";
 			const dispatchDefaults: DispatchDefaults = {
 				permissionsRoot: process.env.PI_PERMISSIONS_ROOT || ctx.cwd,
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
 				thinkingLevel: ctx.thinkingLevel,
 			};
-			const discovery = discoverAgents(ctx.cwd, agentScope);
+			// This initial listing is deliberately code-free. Each task's exact cwd is
+			// authorized independently before any project package is imported.
+			const discovery = await discoverAgents(ctx.cwd, agentScope);
 			const agents = discovery.agents;
-			const confirmProjectAgents = params.confirmProjectAgents ?? true;
 
 			const hasChain = (params.chain?.length ?? 0) > 0;
 			const hasTasks = (params.tasks?.length ?? 0) > 0;
@@ -110,48 +113,48 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const resolvedChain = (params.chain ?? []).map((step) =>
-				resolveAgent(ctx.cwd, agentScope, step.agent, step.cwd),
-			);
-			const resolvedTasks = (params.tasks ?? []).map((task) =>
-				resolveAgent(ctx.cwd, agentScope, task.agent, task.cwd),
-			);
-			const resolvedSingle = params.agent ? resolveAgent(ctx.cwd, agentScope, params.agent, params.cwd) : undefined;
+			if (hasTasks && params.tasks!.length > MAX_PARALLEL_TASKS) {
+				return {
+					content: [{ type: "text", text: `Too many parallel tasks (${params.tasks!.length}). Max is ${MAX_PARALLEL_TASKS}.` }],
+					details: makeDetails("parallel", true)([]),
+				};
+			}
 
-			if ((agentScope === "project" || agentScope === "both") && confirmProjectAgents && ctx.hasUI) {
-				let selectedAgents: ResolvedAgent[] = [];
-				if (hasChain) selectedAgents = resolvedChain;
-				else if (hasTasks) selectedAgents = resolvedTasks;
-				else if (resolvedSingle) selectedAgents = [resolvedSingle];
-				const projectAgentsByPath = new Map<string, AgentConfig>();
-				for (const resolved of selectedAgents) {
-					if (resolved.agent?.source === "project") {
-						projectAgentsByPath.set(resolved.agent.filePath, resolved.agent);
-					}
-				}
-
-				const trustedProjectAgentsDir =
-					ctx.isProjectTrusted() && discovery.projectAgentsDir
-						? fs.realpathSync(discovery.projectAgentsDir)
-						: undefined;
-				const projectAgentsRequested = Array.from(projectAgentsByPath.values()).filter(
-					(agent) =>
-						!trustedProjectAgentsDir || fs.realpathSync(path.dirname(agent.filePath)) !== trustedProjectAgentsDir,
-				);
-				if (projectAgentsRequested.length > 0) {
-					const sources = projectAgentsRequested.map((agent) => `- ${agent.name}: ${agent.filePath}`).join("\n");
-					const ok = await ctx.ui.confirm(
-						"Run project-local agents?",
-						`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
-					);
-					if (!ok) {
+			const requested = hasChain ? params.chain! : hasTasks ? params.tasks! : [{ agent: params.agent!, cwd: params.cwd }];
+			const resolved = [];
+			try {
+				// Sequential prompts avoid overlapping UI dialogs for different directories.
+				for (const item of requested) {
+					const cwd = path.resolve(ctx.cwd, item.cwd ?? ".");
+					const local = agentScope === "user" ? undefined : await discoverAgents(cwd, "user");
+					const approvalKey = local?.projectAgentsDir ? localTrustKey(cwd) : undefined;
+					const approved = approvalKey ? await authorize(cwd, ctx) : false;
+					if (approved && localTrustKey(cwd) !== approvalKey) throw new Error(`Project-local directory changed during approval: ${cwd}`);
+					if (approvalKey && !approved) {
 						return {
-							content: [{ type: "text", text: "Canceled: project-local agents not approved." }],
-							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]),
+							content: [{ type: "text", text: `Project-local code not approved for ${cwd}.` }],
+							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]),
 						};
 					}
+					const result = await resolveAgent(ctx.cwd, agentScope, item.agent, item.cwd, approved);
+					if (approved && result.projectApprovalKey !== approvalKey) throw new Error(`Project-local directory changed during discovery: ${cwd}`);
+					if (result.errors.length) {
+						return {
+							content: [{ type: "text", text: `Project-local package errors (${cwd}): ${result.errors.join(" | ")}` }],
+							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]),
+						};
+					}
+					resolved.push(result);
 				}
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: `Cannot resolve project-local agents: ${error instanceof Error ? error.message : String(error)}` }],
+					details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]),
+				};
 			}
+			const resolvedChain = hasChain ? resolved : [];
+			const resolvedTasks = hasTasks ? resolved : [];
+			const resolvedSingle = hasSingle ? resolved[0] : undefined;
 
 			if (params.chain && params.chain.length > 0) {
 				const results: SingleResult[] = [];
@@ -215,17 +218,6 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (params.tasks && params.tasks.length > 0) {
-				if (params.tasks.length > MAX_PARALLEL_TASKS)
-					return {
-						content: [
-							{
-								type: "text",
-								text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`,
-							},
-						],
-						details: makeDetails("parallel", true)([]),
-					};
-
 				// Track all results for streaming updates
 				const allResults: SingleResult[] = new Array(params.tasks.length);
 
@@ -260,8 +252,14 @@ export default function (pi: ExtensionAPI) {
 					}
 				};
 
-				const principal = getSelectedAgent() ?? process.env.PI_PERMISSION_AGENT;
-				const rules = agents.find((agent) => agent.name === principal)?.permissions ?? [];
+				const selected = getSelectedAgent();
+				let inheritedRules: AgentPermission[] = [];
+				try {
+					const parsed: unknown = JSON.parse(process.env.PI_PERMISSION_AGENT_PERMISSIONS ?? "[]");
+					if (Array.isArray(parsed)) inheritedRules = parsed.filter((rule): rule is AgentPermission => !!rule && typeof rule === "object");
+				} catch { /* Invalid inherited rules cannot grant limits. */ }
+				const builtin = embeddedAgents().find((agent) => agent.name === process.env.PI_PERMISSION_AGENT);
+				const rules = selected?.permissions ?? builtin?.permissions ?? inheritedRules;
 				const limits: Record<string, number> = {};
 				for (const rule of rules) {
 					if (rule.kind === "subagent" && rule.action === "allow" && rule.agent && Number.isInteger(rule.maxConcurrent) && rule.maxConcurrent! > 0) {
@@ -353,7 +351,7 @@ export default function (pi: ExtensionAPI) {
 		},
 
 		renderCall(args, theme, _context) {
-			const scope: AgentScope = args.agentScope ?? "user";
+			const scope: AgentScope = (args.agentScope as AgentScope | undefined) ?? "user";
 			if (args.chain && args.chain.length > 0) {
 				let text =
 					theme.fg("toolTitle", theme.bold("subagent ")) +

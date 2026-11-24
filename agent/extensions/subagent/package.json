@@ -7,6 +7,9 @@
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.mjs"
   },
+  "dependencies": {
+    "jiti": "^2.7.0"
+  },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",
     "@earendil-works/pi-ai": "*",

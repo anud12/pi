@@ -12,6 +12,9 @@
 /agent/extensions/**/*
 !/agent/extensions/**/*.ts
 !/agent/extensions/**/*.mjs
+!/agent/extensions/**/*.d.mts
+!/agent/extensions/subagent/pi-local-sdk/index.js
+!/agent/extensions/subagent/examples/reviewer/.pi_local/tsconfig.json
 !/agent/extensions/**/*.md
 !/agent/extensions/**/package.json
 !/agent/extensions/subagent/settings.json
