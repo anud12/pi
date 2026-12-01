@@ -1,4 +1,8 @@
-import type { AgentDeclaration, AgentPermission } from "./agents.ts";
+import type { AgentConfigOption, AgentDeclaration, AgentPermission } from "./agents.ts";
+import { loadAgentConfig, type AgentConfigValues } from "./agent-config.ts";
+
+export { loadAgentConfig };
+export type { AgentConfigValues };
 
 /**
  * The "@acriha/pi-local" declaration API.
@@ -50,6 +54,6 @@ export function agent<T extends AgentDeclaration>(declaration: T): T {
 
 export const __piLocalApi = true as const;
 
-export type { AgentDeclaration, AgentPermission };
+export type { AgentConfigOption, AgentDeclaration, AgentPermission };
 
 export default { agent };

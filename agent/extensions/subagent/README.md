@@ -8,7 +8,9 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 - `runner.ts`: subprocess execution and task scheduling.
 - `results.ts`: result types and formatting helpers.
 - `permissions.ts`: deny-by-default tool, command, and subagent policy hooks; see [PERMISSIONS.md](PERMISSIONS.md).
-- `selector.ts`: `/agent` command for applying an agent to the current session.
+- `selector.ts`: `/agent` command for applying an agent to the current session, including its configuration menu (which also configures slot bindings).
+- `agent-config.ts`: per-agent configuration storage in `agent-config.json` next to this file.
+- `slots.ts`: subagent slot resolution and binding storage in `slots.json` next to this file.
 - `agents.ts`: `AgentDeclaration` type, registry and project package discovery.
 - `agents/*.ts`: one file per embedded agent, containing its model, tools, and prompt.
 - `pi-local-sdk/`: independently installable `@acriha/pi-local` declaration helper and TypeScript types.
@@ -23,11 +25,23 @@ To add an agent, create a file in `agents/` that default-exports an `AgentDeclar
 | Agent | Model | Role |
 | --- | --- | --- |
 | `blank` | Inherits parent | General purpose |
-| `project-dispatch` | Local Qwen | Coordinate inspection and execution |
+| `project-dispatch` | Local Qwen | Coordinate inspection and execution (executing agent configurable) |
 | `project-execute` | GPT-6 Luna, medium thinking | Implement and verify |
 | `project-inspect` | GPT-6 Luna, medium thinking | Investigate and write a report |
 
 `blank` is selected by default at startup and session switches. On `/reload`, the selected agent is rediscovered and restored; if it cannot be restored, Pi warns and falls back to `blank`. Project-local agents still require authorization. Use `/agent` to choose an agent for the current session, or `/agent project-inspect` to choose one directly. Use `/agent blank` to return to the default agent and restore the original tool list; the current model remains unchanged. Selecting an agent does not start a subprocess. Delegated processes retain their own agent identity.
+
+### Slots
+
+A **slot** is an abstract subagent name that an invocation can use instead of a concrete agent name. Concrete agents declare which slot they fill with the `slot` field (for example, `coder-anthropic` and `coder-openai` can both declare `slot: "coder"`); all agents sharing a slot value are the candidates for it. The active agent per slot is a saved binding, edited from `/configure-agent-current` while an agent that fills the slot is selected: that agent's configuration menu includes a `slot <name> — active agent: …` entry that lists the slot's candidate agents plus "clear binding". Without a UI, `/configure-agent-current` lists the agent's option values and slot binding as text. The binding is global per slot, so it can be changed from any agent that fills the slot.
+
+Resolution order when a name is invoked: an exact agent name always wins; otherwise, if the name is a slot, the saved binding selects the concrete agent. A slot with no binding, or bound to an agent that is not currently available, fails with a message listing the slot's candidates. Only an agent that declares the slot can be bound to it. Delegation runs under the **concrete** agent's identity: its name is used for the subprocess's permission identity, its `permissions`/`maxConcurrent` rules, and per-agent concurrency limits; results display the concrete agent name. The `subagent` tool's available-agent listings include each slot and its binding, so the model can call slots by name.
+
+`/configure-agent-current` opens a menu that configures the currently selected agent. The menu shows exactly the options the agent declares in its `configOptions` field, so each agent owns its own configuration; agents without `configOptions` show a notice that they have none. Each option has an `id` (storage key), a `label`, a `type` (`select` with `choices`, free-text `input` with optional `placeholder`, or `boolean`), and an optional `defaultValue`. Saved values persist to `agent-config.json` keyed by agent name, are listed headlessly by the same command, and can be read by agent code via `getConfigValue`/`loadAgentConfig` from `agent-config.ts` (or `loadAgentConfig` for project-local agents). Declared options are validated at discovery: unknown fields, duplicate ids, missing `choices` on `select` options, or a `select` default that is not one of its choices reject the agent, as described in [PI_LOCAL.md](PI_LOCAL.md).
+
+An agent can also declare `getPermissions(getConfig)`, which resolves its effective permission rules from its current configuration (the saved values are read through `getConfig`). This is for **embedded agents** (project-local permissions are serialized and cannot carry functions). The resolved rules drive tool/command/subagent permission checks, the per-agent concurrency limits, and the rules serialized into delegated subprocesses. `{{option}}` placeholders in an agent's `systemPrompt` are substituted from its saved values when the agent is selected for the session or delegated, so a configured value can shape the prompt.
+
+`project-dispatch` uses this to make its **executing agent** configurable: its `executor` option (default `project-execute`) re-points the dispatcher's subagent allow rule and concurrency limit at the chosen agent, and its prompt names it via `{{executor}}`. Configure it by selecting `project-dispatch` and using `/configure-agent-current` → *Executing agent*.
 
 `blank` permits all tools, shell commands, and subagent launches by default. Global and working-directory rules can override these permissions.
 
@@ -38,6 +52,10 @@ Agent-specific `subagent` allow rules may specify `maxConcurrent` as a positive 
 `project-dispatch` allows `read`, `grep`, `find`, and `ls` tool calls with explicit paths in the launch working directory and its descendants. It also exposes bash with agent-specific allowances for the exact commands `dir`, `ls`, `pwd`, `find`, and `grep` (without arguments); other commands remain subject to global and working-directory rules. These command permissions are not a sandbox.
 
 The project agents use `C:/Users/acriha/.config/opencode/coordinator_notes` for request and report handoffs. `project-dispatch` exposes read, grep, find, ls, write, bash, and subagent tools; its agent-specific rules allow file tools in the notes directory and delegation to `project-execute`. The `project-inspect` delegation rule is currently commented out. Both project workers allow path-based tool calls in the launch working directory and notes directory, as well as all shell commands; their agent-specific rules deny subagent launches. Tools without a `path` or `file_path` argument are not covered by those path rules. Commands can access files outside these directories. Global and working-directory rules can override these permissions. Configure the referenced models and credentials in Pi before using them.
+
+## User agent files
+
+At extension startup, all direct `.ts`, `.js`, `.mjs`, and `.cjs` files in `agents/` (except `.d.ts` files) are loaded as trusted code. Each must default-export one agent declaration with a unique `name`, `description`, and `systemPrompt`. The declaration's name, not its filename, is used for delegation. Invalid files or duplicate names fail extension loading with an error. Add or edit a file and run `/reload` to pick up changes; subdirectories are not scanned.
 
 ## Project-local agents (`.pi_local`)
 

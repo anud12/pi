@@ -4,7 +4,26 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type AgentPermission, type AgentScope, discoverAgents, embeddedAgents } from "./agents.ts";
+import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, embeddedAgents } from "./agents.ts";
+import { loadSlotBindings, slotsFromAgents } from "./slots.ts";
+import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
+
+/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+function agentRules(agent: AgentConfig): AgentPermission[] {
+	if (!agent.getPermissions) return agent.permissions ?? [];
+	const values = loadAgentConfig(agent.name);
+	const options = agent.configOptions ?? [];
+	const getConfig = (id: string) => {
+		const option = options.find((candidate) => candidate.id === id);
+		if (!option) return undefined;
+		return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
+	};
+	try {
+		return agent.getPermissions(getConfig) ?? [];
+	} catch {
+		return agent.permissions ?? [];
+	}
+}
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
@@ -15,6 +34,20 @@ import { formatUsageStats, formatToolCall, getFinalOutput, isFailedResult, getFa
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
+
+/** The available agent names, plus declared slots and their current bindings. */
+function describeAvailable(agents: AgentConfig[]): string {
+	const slots = slotsFromAgents(agents);
+	const bindings = loadSlotBindings();
+	for (const slot of Object.keys(bindings)) if (!slots.has(slot)) slots.set(slot, []);
+	const parts = agents.map((a) => `${a.name} (${a.source})`);
+	for (const [slot, candidates] of [...slots.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+		const bound = bindings[slot];
+		const candidatesList = candidates.map((c) => c.name).join(", ") || "none";
+		parts.push(`${slot} [slot → ${bound ?? `unbound; candidates: ${candidatesList}`}]`);
+	}
+	return parts.join(", ") || "none";
+}
 
 function autoExpand(): boolean {
 	try {
@@ -72,6 +105,7 @@ export default function (pi: ExtensionAPI) {
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Built-in agents are embedded in the extension; project-local agents come from the project's .pi_local package (agentScope \"both\" or \"project\").",
+			"Slot names (agents declaring a slot) resolve to the concrete agent configured for that slot.",
 		].join(" "),
 		parameters: SubagentParams,
 
@@ -101,7 +135,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 			if (modeCount !== 1) {
-				const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+				const available = describeAvailable(agents);
 				return {
 					content: [
 						{
@@ -182,7 +216,7 @@ export default function (pi: ExtensionAPI) {
 					const result = await runSingleAgent(
 						dispatchDefaults,
 						resolvedChain[i],
-						step.agent,
+						resolvedChain[i].agent?.name ?? step.agent,
 						taskWithContext,
 						i + 1,
 						signal,
@@ -259,18 +293,18 @@ export default function (pi: ExtensionAPI) {
 					if (Array.isArray(parsed)) inheritedRules = parsed.filter((rule): rule is AgentPermission => !!rule && typeof rule === "object");
 				} catch { /* Invalid inherited rules cannot grant limits. */ }
 				const builtin = embeddedAgents().find((agent) => agent.name === process.env.PI_PERMISSION_AGENT);
-				const rules = selected?.permissions ?? builtin?.permissions ?? inheritedRules;
+				const rules = selected ? agentRules(selected) : builtin ? agentRules(builtin) : inheritedRules;
 				const limits: Record<string, number> = {};
 				for (const rule of rules) {
 					if (rule.kind === "subagent" && rule.action === "allow" && rule.agent && Number.isInteger(rule.maxConcurrent) && rule.maxConcurrent! > 0) {
 						limits[rule.agent] = rule.maxConcurrent!;
 					}
 				}
-				const results = await mapWithAgentLimits(params.tasks, MAX_CONCURRENCY, limits, (task) => task.agent, async (t, index) => {
+				const results = await mapWithAgentLimits(params.tasks, MAX_CONCURRENCY, limits, (task, index) => resolvedTasks[index].agent?.name ?? task.agent, async (t, index) => {
 					const result = await runSingleAgent(
 						dispatchDefaults,
 						resolvedTasks[index],
-						t.agent,
+						resolvedTasks[index].agent?.name ?? t.agent,
 						t.task,
 						undefined,
 						signal,
@@ -312,7 +346,7 @@ export default function (pi: ExtensionAPI) {
 				const result = await runSingleAgent(
 					dispatchDefaults,
 					resolvedSingle,
-					params.agent,
+					resolvedSingle.agent?.name ?? params.agent,
 					params.task,
 					undefined,
 					signal,
@@ -343,7 +377,7 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+			const available = describeAvailable(agents);
 			return {
 				content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
 				details: makeDetails("single", true)([]),

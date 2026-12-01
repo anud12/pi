@@ -10,6 +10,27 @@ export interface AgentPermission {
  maxConcurrent?: number;
 }
 
+/** Value types an agent config option can hold. */
+export type AgentConfigValue = string | boolean;
+
+/** A user-editable option an agent exposes in the `/configure-agent-current` menu. */
+export interface AgentConfigOption {
+ /** Storage key under this agent's configuration. */
+ id: string;
+ /** Menu label. */
+ label: string;
+ type: "select" | "input" | "boolean";
+ /** Allowed values; required for "select". */
+ choices?: string[];
+ /** Placeholder for the "input" dialog. */
+ placeholder?: string;
+ /** Effective value when nothing is saved. */
+ defaultValue?: AgentConfigValue;
+}
+
+/** Reads one of the agent's saved configuration values (see configOptions). */
+export type AgentConfigReader = (id: string) => AgentConfigValue | undefined;
+
 /** Shared declaration for an embedded agent. */
 export interface AgentDeclaration {
  name: string;
@@ -18,8 +39,23 @@ export interface AgentDeclaration {
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
+ /**
+  * Resolves the effective permission rules from the agent's current
+  * configuration. Must include the declaration's rules; the stored config
+  * values are read through the provided reader.
+  */
+ getPermissions?: (getConfig: AgentConfigReader) => AgentPermission[];
+ /** Options the user can edit from the configuration menu; each agent adds its own. */
+ configOptions?: AgentConfigOption[];
+ /**
+  * The subagent slot this agent fills. Invocations may use the slot name
+  * instead of the agent name; the active agent per slot is configured via
+  * /configure-agent-current (see slots.ts).
+  */
+ slot?: string;
 }
 
+import { createJiti } from "jiti";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,17 +75,29 @@ export interface AgentDiscoveryResult {
  errors: string[];
 }
 
-import blank from "./agents/blank.ts";
-import projectDispatch from "./agents/project-dispatch.ts";
-import projectExecute from "./agents/project-execute.ts";
-import projectInspect from "./agents/project-inspect.ts";
-
-const declarations: AgentDeclaration[] = [blank, projectDispatch, projectExecute, projectInspect];
-const embedded: AgentConfig[] = declarations.map((agent) => ({
- ...agent,
- source: "user",
- filePath: `built-in:${agent.name}`,
-}));
+// Load trusted user-installed agent files once at extension startup. Jiti also
+// handles TypeScript when Pi runs on Node versions without native TS support.
+const moduleUrl = typeof __filename === "string" ? pathToFileURL(__filename).href : import.meta.url;
+const agentsDir = fileURLToPath(new URL("./agents/", moduleUrl));
+const agentLoader = createJiti(moduleUrl, { interopDefault: false });
+const embedded: AgentConfig[] = [];
+const embeddedNames = new Set<string>();
+for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+ if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
+ const file = path.join(agentsDir, entry.name);
+ let agent: AgentDeclaration;
+ try {
+  agent = unwrapModuleDefault(agentLoader(file));
+ } catch (error) {
+  throw new Error(`Failed to load agent file ${file}: ${error instanceof Error ? error.message : String(error)}`);
+ }
+ if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
+  throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
+ }
+ if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
+ embeddedNames.add(agent.name);
+ embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
+}
 
 /** Synchronous access to the embedded (built-in) agents, for startup defaults. */
 export function embeddedAgents(): AgentConfig[] {
@@ -74,8 +122,6 @@ export function embeddedAgents(): AgentConfig[] {
 
 const PROJECT_LOCAL_DIR = ".pi_local";
 const LOCAL_SDK_NAME = "@acriha/pi-local";
-const moduleUrl = typeof __filename === "string" ? pathToFileURL(__filename).href : import.meta.url;
-
 /** Unwrap module namespaces that jiti left in { default: ... } shape. */
 function unwrapModuleDefault(value: any): any {
  if (value && typeof value === "object" && "default" in value) return value.default;
@@ -147,8 +193,32 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (typeof decl.name !== "string" || !/^\w[\w.-]*$/.test(decl.name)) return fail(`name must be a non-empty string of word characters (got ${JSON.stringify(decl.name)})`);
  if (typeof decl.description !== "string" || !decl.description.trim()) return fail("description must be a non-empty string");
  if (typeof decl.systemPrompt !== "string" || !decl.systemPrompt.trim()) return fail("systemPrompt must be a non-empty string");
+ if (decl.getPermissions !== undefined && typeof decl.getPermissions !== "function") return fail("getPermissions must be a function");
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
  if (decl.tools !== undefined && (!Array.isArray(decl.tools) || decl.tools.some((t) => typeof t !== "string" || !t.trim()))) return fail("tools must be an array of non-empty strings");
+ if (decl.slot !== undefined) {
+  if (typeof decl.slot !== "string" || !/^\w[\w.-]*$/.test(decl.slot)) return fail(`slot must be a non-empty string of word characters (got ${JSON.stringify(decl.slot)})`);
+  if (decl.slot === decl.name) return fail("slot must differ from the agent name");
+ }
+ if (decl.configOptions !== undefined) {
+  if (!Array.isArray(decl.configOptions)) return fail("configOptions must be an array");
+  const ids = new Set<string>();
+  for (let i = 0; i < decl.configOptions.length; i++) {
+   const option = decl.configOptions[i] as Record<string, unknown>;
+   if (typeof option !== "object" || option === null || Array.isArray(option)) return fail(`configOptions[${i}] is not an object`);
+   if (typeof option.id !== "string" || !/^\w[\w.-]*$/.test(option.id)) return fail(`configOptions[${i}].id must be a non-empty string of word characters`);
+   if (ids.has(option.id)) return fail(`configOptions[${i}].id ${JSON.stringify(option.id)} is duplicated`);
+   ids.add(option.id);
+   if (typeof option.label !== "string" || !option.label.trim()) return fail(`configOptions[${i}].label must be a non-empty string`);
+   if (!["select", "input", "boolean"].includes(option.type as string)) return fail(`configOptions[${i}].type must be "select", "input", or "boolean"`);
+   if (Object.keys(option).some((key) => !(["id", "label", "type", "choices", "placeholder", "defaultValue"].includes(key)))) return fail(`configOptions[${i}] has an unknown field`);
+   if (option.choices !== undefined && (!Array.isArray(option.choices) || option.choices.length === 0 || option.choices.some((c) => typeof c !== "string" || !(c as string).trim()))) return fail(`configOptions[${i}].choices must be a non-empty array of non-empty strings`);
+   if (option.type === "select" && option.choices === undefined) return fail(`configOptions[${i}] of type "select" requires choices`);
+   if (option.placeholder !== undefined && typeof option.placeholder !== "string") return fail(`configOptions[${i}].placeholder must be a string`);
+   if (option.defaultValue !== undefined && (option.type === "boolean" ? typeof option.defaultValue !== "boolean" : typeof option.defaultValue !== "string")) return fail(`configOptions[${i}].defaultValue has the wrong type for ${JSON.stringify(option.type)}`);
+   if (option.type === "select" && typeof option.defaultValue === "string" && !option.choices!.includes(option.defaultValue)) return fail(`configOptions[${i}].defaultValue is not one of its choices`);
+  }
+ }
  if (decl.permissions !== undefined) {
   if (!Array.isArray(decl.permissions)) return fail("permissions must be an array");
   for (let i = 0; i < decl.permissions.length; i++) {

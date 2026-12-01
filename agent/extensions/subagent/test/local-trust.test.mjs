@@ -77,12 +77,18 @@ test("selector asks before loading and exposes the selected config", async (t) =
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "local-selector-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = project(root, "a");
-  let handler, choices;
-  const pi = { on() {}, registerCommand(_name, command) { handler = command.handler; }, getActiveTools: () => ["read"], setActiveTools() {} };
+  let handlers, choices;
+  const pi = {
+    on() {},
+    registerCommand(name, command) { (handlers ??= {})[name] = command.handler; },
+    getActiveTools: () => ["read"],
+    setActiveTools() {},
+    getAllTools: () => [{ name: "read" }],
+  };
   const getSelected = registerAgentSelector(pi, createLocalTrust());
   const ctx = { ...context(true), cwd, modelRegistry: { getAvailable: () => [] } };
   Object.assign(ctx.ui, { notify() {}, setStatus() {}, select: async (_title, names) => { choices = names; return "local-agent"; } });
-  await handler("", ctx);
+  await handlers["agent"]("", ctx);
   assert.ok(choices.includes("blank"));
   assert.ok(choices.includes("local-agent"));
   assert.equal(getSelected().source, "project");

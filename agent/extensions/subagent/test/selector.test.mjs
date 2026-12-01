@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, after } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import { registerAgentSelector } from "../selector.ts";
+import { saveSlotBinding } from "../slots.ts";
+import { saveAgentConfig } from "../agent-config.ts";
+
+const tempAgentDir = mkdtempSync(path.join(tmpdir(), "selector-status-"));
+process.env.PI_CODING_AGENT_DIR = tempAgentDir;
+after(() => rmSync(tempAgentDir, { recursive: true, force: true }));
 
 function harness() {
   const hooks = {};
@@ -79,6 +88,25 @@ test("delegated processes retain their own agent identity", async () => {
     if (previous === undefined) delete process.env.PI_PERMISSION_AGENT;
     else process.env.PI_PERMISSION_AGENT = previous;
   }
+});
+
+test("footer displays saved slots at startup and updates executor after configuration", async () => {
+  const h = harness();
+  const statuses = {};
+  h.ctx.ui.setStatus = (key, value) => { statuses[key] = value; };
+  assert.equal(saveSlotBinding("coder", "blank_qwen"), true);
+  await h.hooks.session_start({ reason: "startup" }, h.ctx);
+  assert.equal(statuses["agent-slots"], "coder: blank_qwen");
+  h.ctx.modelRegistry.getAvailable = () => [{ provider: "local-llama", id: "192.168.1.10" }];
+  await h.commands.agent("project-dispatch", h.ctx);
+  assert.match(statuses["agent-slots"], /executor: project-execute/);
+  const queue = ["Executing agent — project-execute", "blank_qwen", "done"];
+  h.ctx.ui.select = async () => queue.shift();
+  await h.commands["configure-agent-current"]("", h.ctx);
+  assert.match(statuses["agent-slots"], /executor: blank_qwen/);
+  assert.match(statuses["agent-slots"], /coder: blank_qwen/);
+  saveSlotBinding("coder");
+  saveAgentConfig("project-dispatch", {});
 });
 
 test("an unavailable model leaves the current agent and tools unchanged", async () => {

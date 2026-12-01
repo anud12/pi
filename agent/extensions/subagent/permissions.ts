@@ -2,6 +2,24 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { embeddedAgents, type AgentConfig, type AgentPermission } from "./agents.ts";
+import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
+
+/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+function agentRules(agent: AgentConfig): AgentPermission[] {
+  if (!agent.getPermissions) return agent.permissions ?? [];
+  const values = loadAgentConfig(agent.name);
+  const options = agent.configOptions ?? [];
+  const getConfig = (id: string) => {
+    const option = options.find((candidate) => candidate.id === id);
+    if (!option) return undefined;
+    return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
+  };
+  try {
+    return agent.getPermissions(getConfig) ?? [];
+  } catch {
+    return agent.permissions ?? [];
+  }
+}
 
 interface Rule extends AgentPermission {
   principal?: string;
@@ -85,7 +103,7 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: () => Ag
       const selected = getSelectedAgent();
       const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
       const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
-      const rules = selected ? selected.permissions ?? [] : builtin ? builtin.permissions ?? [] : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
+      const rules = selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
       const action = decision({ ...request, principal }, root, rules);
       if (action !== "ask") return action === "allow";
       return !!ctx?.hasUI && typeof ctx.ui?.confirm === "function" && await ctx.ui.confirm("Allow action?", JSON.stringify(request, null, 2));

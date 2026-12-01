@@ -3,18 +3,31 @@ import { mkdtemp, mkdir, writeFile, rm, symlink, readFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readdirSync } from "node:fs";
+import { createJiti } from "jiti";
 import { test } from "node:test";
-import { discoverAgents } from "../agents.ts";
+import { discoverAgents, embeddedAgents } from "../agents.ts";
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
-  assert.deepEqual(agents.map((agent) => agent.name), [
-    "blank", "project-dispatch", "project-execute", "project-inspect",
-  ]);
+  for (const name of ["blank", "project-dispatch", "project-execute", "project-inspect"]) {
+    assert.ok(agents.some((agent) => agent.name === name), name);
+  }
   assert.equal(new Set(agents.map((agent) => agent.name)).size, agents.length);
   for (const agent of agents) {
     assert.ok(agent.description);
     assert.ok(agent.systemPrompt);
+  }
+});
+
+test("every agent file is discovered by its declared name", () => {
+  const dir = fileURLToPath(new URL("../agents/", import.meta.url));
+  const load = createJiti(import.meta.url, { interopDefault: false });
+  const discovered = embeddedAgents();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
+    const declaration = load(path.join(dir, entry.name)).default;
+    assert.ok(discovered.some((agent) => agent.name === declaration.name), entry.name);
   }
 });
 
@@ -76,7 +89,7 @@ test("project workers allow project and handoff paths and unrestricted commands"
 
 test("project scope does not load embedded agent definitions", async () => {
   assert.deepEqual((await discoverAgents(".", "project")).agents, []);
-  assert.equal((await discoverAgents(".", "both")).agents.length, 4);
+  assert.equal((await discoverAgents(".", "both")).agents.length, embeddedAgents().length);
 });
 
 // ---------------------------------------------------------------------------
@@ -107,7 +120,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
   });
   try {
     const userScope = await discoverAgents(root, "user");
-    assert.equal(userScope.agents.length, 4);
+    assert.equal(userScope.agents.length, embeddedAgents().length);
     assert.equal(userScope.projectAgentsDir, path.join(root, ".pi_local"));
 
     const both = await discoverAgents(root, "both", undefined, { allowProjectCode: true });
@@ -117,7 +130,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
     assert.equal(reviewer.source, "project");
     assert.equal(reviewer.description, "Reviews diffs");
     assert.equal(reviewer.tools?.length, 2);
-    assert.equal(both.agents.length, 5);
+    assert.equal(both.agents.length, embeddedAgents().length + 1);
     assert.equal(both.errors.length, 0);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -146,7 +159,7 @@ test("requires explicit fourth-argument approval, reports directory in all scope
     }
     assert.equal(globalThis.__localAgentLoads, undefined);
     const user = await discoverAgents(root, "user", undefined, { allowProjectCode: true });
-    assert.equal(user.agents.length, 4);
+    assert.equal(user.agents.length, embeddedAgents().length);
     assert.equal(globalThis.__localAgentLoads, undefined);
     const [project, both] = await Promise.all([
       discoverAgents(root, "project", undefined, { allowProjectCode: true }),
@@ -154,7 +167,7 @@ test("requires explicit fourth-argument approval, reports directory in all scope
     ]);
     assert.deepEqual(project.errors, []);
     assert.deepEqual(project.agents.map((agent) => agent.name), ["local"]);
-    assert.equal(both.agents.length, 5);
+    assert.equal(both.agents.length, embeddedAgents().length + 1);
     assert.equal(globalThis.__localAgentLoads, 1);
     assert.equal(globalThis.__localAgentFactories, 1);
     assert.equal((await discoverAgents(root, "project", undefined, { allowProjectCode: true })).agents.length, 1);
@@ -323,12 +336,12 @@ test("reports errors for missing entry points and broken imports", async () => {
   });
   try {
     const r1 = await discoverAgents(missingEntry, "both", undefined, { allowProjectCode: true });
-    assert.equal(r1.agents.length, 4);
+    assert.equal(r1.agents.length, embeddedAgents().length);
     assert.equal(r1.errors.length, 1);
     assert.match(r1.errors[0], /does not point at a file/);
 
     const r2 = await discoverAgents(brokenImport, "both", undefined, { allowProjectCode: true });
-    assert.equal(r2.agents.length, 4);
+    assert.equal(r2.agents.length, embeddedAgents().length);
     assert.equal(r2.errors.length, 1);
     assert.match(r2.errors[0], /Failed to load/);
   } finally {

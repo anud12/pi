@@ -5,7 +5,9 @@ import * as path from "node:path";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue, type JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents } from "./agents.ts";
+import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
+import { resolveAgentName } from "./slots.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
 import { canonicalCwd, localTrustKey, LOCAL_TRUST_ENV } from "./local-trust.ts";
 
@@ -84,13 +86,32 @@ export interface ResolvedAgent {
 export async function resolveAgent(defaultCwd: string, scope: AgentScope, name: string, cwd?: string, projectCodeApproved = false): Promise<ResolvedAgent> {
 	const effectiveCwd = path.resolve(defaultCwd, cwd ?? ".");
 	const discovery = await discoverAgents(effectiveCwd, scope, undefined, { allowProjectCode: projectCodeApproved });
+	// A slot name (such as "coder") resolves to the concrete agent bound to it.
+	const resolution = resolveAgentName(discovery.agents, name);
 	return {
-		agent: discovery.agents.find((candidate) => candidate.name === name),
+		agent: resolution.agent,
 		available: discovery.agents,
 		cwd: effectiveCwd,
-		errors: discovery.errors,
+		errors: resolution.error ? [...discovery.errors, resolution.error] : discovery.errors,
 		projectApprovalKey: projectCodeApproved ? localTrustKey(effectiveCwd) : undefined,
 	};
+}
+
+/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+function agentRules(agent: AgentConfig): AgentPermission[] {
+	if (!agent.getPermissions) return agent.permissions ?? [];
+	const values = loadAgentConfig(agent.name);
+	const options = agent.configOptions ?? [];
+	const getConfig = (id: string) => {
+		const option = options.find((candidate) => candidate.id === id);
+		if (!option) return undefined;
+		return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
+	};
+	try {
+		return agent.getPermissions(getConfig) ?? [];
+	} catch {
+		return agent.permissions ?? [];
+	}
 }
 
 function createUnstartedResult(
@@ -175,8 +196,16 @@ export async function runSingleAgent(
 	};
 
 	try {
-		if (agent.systemPrompt.trim()) {
-			const tmp = await writePromptToTempFile(agent.name, agent.systemPrompt);
+		// The delegated prompt reflects the agent's current configuration: any
+		// {{option}} placeholders are substituted from its saved values.
+		let prompt = agent.systemPrompt;
+		for (const option of agent.configOptions ?? []) {
+			const value = loadAgentConfig(agent.name)[option.id];
+			if (typeof value !== "string" || !value.trim()) continue;
+			prompt = prompt.split(`{{${option.id}}}`).join(value);
+		}
+		if (prompt.trim()) {
+			const tmp = await writePromptToTempFile(agent.name, prompt);
 			tmpPromptDir = tmp.dir;
 			tmpPromptPath = tmp.filePath;
 			args.push("--append-system-prompt", tmpPromptPath);
@@ -259,7 +288,7 @@ export async function runSingleAgent(
 						PI_PERMISSIONS_ROOT: agent.source === "project" ? canonicalCwd(effectiveCwd) : dispatchDefaults.permissionsRoot,
 						PI_PERMISSION_AGENT: agentName,
 						PI_PERMISSION_AGENT_SOURCE: agent.source,
-						PI_PERMISSION_AGENT_PERMISSIONS: JSON.stringify(agent.permissions ?? []),
+						PI_PERMISSION_AGENT_PERMISSIONS: JSON.stringify(agentRules(agent)),
 						// Never propagate an approval for a different task cwd.
 						[LOCAL_TRUST_ENV]: resolvedAgent.projectApprovalKey,
 						PI_PROJECT_TRUSTED: undefined,
