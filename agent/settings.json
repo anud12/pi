@@ -17,5 +17,5 @@
   "images": {
     "blockImages": false
   },
-  "hideThinkingBlock": true
+  "hideThinkingBlock": false
 }

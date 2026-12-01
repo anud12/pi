@@ -60,7 +60,7 @@ test("delegation checks each task cwd before import even when confirmation is di
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const a = project(root, "a"), b = project(root, "b");
   let tool;
-  const pi = { on() {}, registerCommand() {}, registerTool(value) { tool = value; } };
+  const pi = { on() {}, registerCommand() {}, registerShortcut() {}, registerTool(value) { tool = value; } };
   subagentExtension(pi);
   const ctx = { ...context(false), cwd: a, model: undefined, thinkingLevel: undefined };
   Object.assign(ctx.ui, { notify() {} });

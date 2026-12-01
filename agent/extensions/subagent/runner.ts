@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
-import { withFileMutationQueue, type JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents } from "./agents.ts";
 import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 import { resolveAgentName } from "./slots.ts";
@@ -62,6 +62,18 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 }
 
 export type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
+
+export interface RunningSubagent {
+	id: number;
+	agent: string;
+	task: string;
+	steer: (message: string) => Promise<void>;
+}
+const runningSubagents = new Map<number, RunningSubagent>();
+let nextRunningId = 0;
+export function listRunningSubagents(): RunningSubagent[] {
+	return [...runningSubagents.values()];
+}
 
 export interface DispatchDefaults {
 	permissionsRoot: string;
@@ -162,7 +174,7 @@ export async function runSingleAgent(
 		);
 	}
 
-	const args: string[] = ["--mode", "json", "-p", "--no-session"];
+	const args: string[] = ["--mode", "rpc", "--no-session"];
 	const inheritsDispatchConfig = !agent.model;
 	const model = agent.model ?? dispatchDefaults.model;
 	if (model) args.push("--model", model);
@@ -191,7 +203,7 @@ export async function runSingleAgent(
 		currentResult.elapsedMs = Date.now() - startedAt;
 		onUpdate?.({
 			content: [{ type: "text", text: getFinalOutput(currentResult.messages) || "(running...)" }],
-			details: makeDetails([currentResult]),
+			details: makeDetails([{ ...currentResult, messages: [...currentResult.messages], usage: { ...currentResult.usage } }]),
 		});
 	};
 
@@ -217,7 +229,6 @@ export async function runSingleAgent(
 			return currentResult;
 		}
 
-		args.push(`Task: ${task}`);
 		emitUpdate();
 		let wasAborted = false;
 		const outcome = await new Promise<ProcessOutcome>((resolve) => {
@@ -227,13 +238,53 @@ export async function runSingleAgent(
 			let closed = false;
 			let killTimer: ReturnType<typeof setTimeout> | undefined;
 			let buffer = "";
+			const runningId = ++nextRunningId;
+			let nextRequestId = 0;
+			const pending = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+			const send = (command: Record<string, unknown>): Promise<void> => new Promise((resolve, reject) => {
+				if (closed || !proc.stdin?.writable) return reject(new Error("Subagent is no longer running"));
+				const id = `${runningId}-${++nextRequestId}`;
+				pending.set(id, { resolve, reject });
+				proc.stdin.write(`${JSON.stringify({ ...command, id })}\n`, (error) => {
+					if (error && pending.delete(id)) reject(error);
+				});
+			});
 
 			const processLine = (line: string) => {
 				if (!line.trim()) return;
-				let event: JsonAgentSessionEvent;
+				let event: any;
 				try {
-					event = JSON.parse(line) as JsonAgentSessionEvent;
+					event = JSON.parse(line);
 				} catch {
+					return;
+				}
+				if (event.type === "response") {
+					const request = pending.get(event.id);
+					if (request) {
+						pending.delete(event.id);
+						if (event.success) request.resolve();
+						else request.reject(new Error(event.error || "RPC request failed"));
+					}
+					if (event.command === "prompt" && event.success && event.data?.disposition === "handled") proc.stdin?.end();
+					return;
+				}
+				if (event.type === "extension_ui_request") {
+					// The child has no terminal of its own. Never leave an interactive
+					// request hanging or implicitly approve it.
+					if (["select", "confirm", "input", "editor"].includes(event.method)) {
+						proc.stdin?.write(`${JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true })}\n`);
+					}
+					return;
+				}
+				if (event.type === "agent_settled") {
+					runningSubagents.delete(runningId);
+					proc.stdin?.end();
+					return;
+				}
+				if (event.type === "message_update" && event.message?.role === "assistant") {
+					currentResult.messages.push(event.message as Message);
+					emitUpdate();
+					currentResult.messages.pop();
 					return;
 				}
 				if (event.type !== "message_end") return;
@@ -267,6 +318,9 @@ export async function runSingleAgent(
 				if (settled) return;
 				settled = true;
 				closed = true;
+				runningSubagents.delete(runningId);
+				for (const request of pending.values()) request.reject(new Error("Subagent process closed"));
+				pending.clear();
 				if (killTimer) clearTimeout(killTimer);
 				if (signal) signal.removeEventListener("abort", abortProcess);
 				resolve(result);
@@ -294,7 +348,7 @@ export async function runSingleAgent(
 						PI_PROJECT_TRUSTED: undefined,
 					},
 					shell: false,
-					stdio: ["ignore", "pipe", "pipe"],
+					stdio: ["pipe", "pipe", "pipe"],
 				});
 			} catch (error) {
 				finish({
@@ -305,6 +359,16 @@ export async function runSingleAgent(
 				return;
 			}
 
+			proc.stdin?.on("error", () => { /* pending writes are rejected on close */ });
+			runningSubagents.set(runningId, {
+				id: runningId, agent: agentName, task,
+				steer: (message) => send({ type: "steer", message }),
+			});
+			void send({ type: "prompt", message: `Task: ${task}` }).catch((error) => {
+				currentResult.errorMessage = `Failed to start subagent: ${error.message}`;
+				currentResult.stopReason = "error";
+				proc.stdin?.end();
+			});
 			proc.stdout?.on("data", (data) => {
 				buffer += data.toString();
 				const lines = buffer.split("\n");

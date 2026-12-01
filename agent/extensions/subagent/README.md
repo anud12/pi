@@ -16,6 +16,8 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 - `pi-local-sdk/`: independently installable `@acriha/pi-local` declaration helper and TypeScript types.
 - `examples/reviewer/`: example project containing a `.pi_local` package.
 - `settings.json`: set `autoExpand` to `true` to always expand subagent results, or `false` to follow Pi's normal expand/collapse control. Changes are read when results render.
+
+While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view. Child extension UI prompts are cancelled rather than implicitly approved.
 - `test/`: checks for the embedded definitions. Run `npm test` (Node.js 22.18 or newer).
 
 To add an agent, create a file in `agents/` that default-exports an `AgentDeclaration`, then import and add it to the `declarations` array in `agents.ts`. Agent files are registered explicitly, not automatically discovered.

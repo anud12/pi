@@ -27,7 +27,7 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
-import { resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
+import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { mapWithAgentLimits } from "./concurrency.ts";
 import { formatUsageStats, formatToolCall, getFinalOutput, isFailedResult, getFailureSummary, getResultOutput, truncateParallelOutput, truncateModelOutput, getDisplayItems, type UsageStats, type SingleResult, type SubagentDetails, type DisplayItem } from "./results.ts";
 
@@ -88,6 +88,25 @@ const SubagentParams = Type.Object({
 });
 
 export default function (pi: ExtensionAPI) {
+	pi.registerShortcut("ctrl+alt+g", {
+		description: "Send a steering message to a running subagent",
+		handler: async (ctx) => {
+			const running = listRunningSubagents();
+			if (!running.length) return ctx.ui.notify("No subagents are running", "info");
+			const labels = running.map((agent) => `${agent.id}: ${agent.agent} — ${agent.task.replace(/\s+/g, " ").slice(0, 100)}`);
+			const selected = await ctx.ui.select("Choose a subagent to steer", labels);
+			if (!selected) return;
+			const agent = running[labels.indexOf(selected)];
+			const message = await ctx.ui.input(`Steer ${agent.agent}`, "Message to the running subagent");
+			if (!message?.trim()) return;
+			try {
+				await agent.steer(message);
+				ctx.ui.notify(`Steering message accepted by ${agent.agent}`, "info");
+			} catch (error) {
+				ctx.ui.notify(`Could not steer ${agent.agent}: ${error instanceof Error ? error.message : String(error)}`, "error");
+			}
+		},
+	});
 	const authorize = createLocalTrust();
 	const getSelectedAgent = registerAgentSelector(pi, authorize);
 	registerPermissions(pi, getSelectedAgent);
@@ -490,7 +509,7 @@ export default function (pi: ExtensionAPI) {
 						container.addChild(new Text(theme.fg("muted", "(no output)"), 0, 0));
 					} else {
 						for (const item of displayItems) {
-							if (item.type === "toolCall")
+							if (item.type === "toolCall") {
 								container.addChild(
 									new Text(
 										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
@@ -498,10 +517,10 @@ export default function (pi: ExtensionAPI) {
 										0,
 									),
 								);
-						}
-						if (finalOutput) {
-							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
+							} else if (item.text.trim()) {
+								container.addChild(new Spacer(1));
+								container.addChild(new Markdown(item.text.trim(), 0, 0, mdTheme));
+							}
 						}
 					}
 					const usageStr = formatUsageStats(r.usage, r.model, r.elapsedMs);

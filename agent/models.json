@@ -7,7 +7,7 @@
       "apiKey": "local",
       "models": [
         {
-          "id": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "id": "192.168.1.10_thinking",
           "name": "192.168.1.10",
           "contextWindow": 185000,
           "maxTokens": 16384,
@@ -24,7 +24,7 @@
       "apiKey": "local",
       "models": [
         {
-          "id": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "id": "192.168.1.10_thinking",
           "name": "192.168.1.10_thinking",
           "reasoning": true,
           "contextWindow": 170000,
