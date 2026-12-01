@@ -22,24 +22,22 @@ To add an agent, create a file in `agents/` that default-exports an `AgentDeclar
 
 | Agent | Model | Role |
 | --- | --- | --- |
-| `agent-config` | GPT-6.1 Terra, low thinking | Create and configure agents |
 | `blank` | Inherits parent | General purpose |
-| `pi-customize` | Inherits parent | Customize Pi configuration and extensions |
 | `project-dispatch` | Local Qwen | Coordinate inspection and execution |
-| `project-execute` | GPT-6.1 Terra, low thinking | Implement and verify |
+| `project-execute` | GPT-6 Luna, medium thinking | Implement and verify |
 | `project-inspect` | GPT-6 Luna, medium thinking | Investigate and write a report |
 
-`blank` is selected by default at startup, reload, and session switches. Use `/agent` to choose an agent for the current session, or `/agent project-inspect` to choose one directly. Use `/agent blank` to return to the default agent and restore the original tool list; the current model remains unchanged. Selecting an agent does not start a subprocess. Delegated processes retain their own agent identity.
+`blank` is selected by default at startup and session switches. On `/reload`, the selected agent is rediscovered and restored; if it cannot be restored, Pi warns and falls back to `blank`. Project-local agents still require authorization. Use `/agent` to choose an agent for the current session, or `/agent project-inspect` to choose one directly. Use `/agent blank` to return to the default agent and restore the original tool list; the current model remains unchanged. Selecting an agent does not start a subprocess. Delegated processes retain their own agent identity.
 
 `blank` permits all tools, shell commands, and subagent launches by default. Global and working-directory rules can override these permissions.
 
 Alternatively, ask Pi to delegate to an agent by name. The tool supports single, parallel, and chained delegation. Each task runs in a separate Pi process. Project-local agents require approval as described below. Individual result statistics include output tokens per second over task wall-clock time, including startup, model latency, and tool execution.
 
-`pi-customize` allows file tools under `C:/Users/acriha/.pi` and asks before shell commands, except for `npm --prefix C:/Users/acriha/.pi/agent/extensions/subagent test` through bash, which it allows. Global and working-directory rules can override these agent rules. Approval requires an interactive UI.
+Agent-specific `subagent` allow rules may specify `maxConcurrent` as a positive integer for an exact agent name, limiting it per parallel subagent call. This scheduling field belongs to agent declarations, not global or working-directory policy files. `project-dispatch` currently allows one `project-execute` task per call, subject to the extension-wide limit of four simultaneous tasks. Separate calls have separate limits.
 
-Agent-specific `subagent` allow rules may specify `maxConcurrent` as a positive integer for an exact agent name, limiting it per parallel subagent call. This scheduling field belongs to agent declarations, not global or working-directory policy files. `project-dispatch` allows one `project-inspect` task and one `project-execute` task per call, subject to the extension-wide limit of four simultaneous tasks in that call. Separate calls have separate limits.
+`project-dispatch` allows `read`, `grep`, `find`, and `ls` tool calls with explicit paths in the launch working directory and its descendants. It also exposes bash with agent-specific allowances for the exact commands `dir`, `ls`, `pwd`, `find`, and `grep` (without arguments); other commands remain subject to global and working-directory rules. These command permissions are not a sandbox.
 
-The project agents use `C:/Users/acriha/.config/opencode/coordinator_notes` for request and report handoffs. `project-dispatch` exposes read, grep, find, ls, write, and subagent tools; its agent-specific rules allow reads in the launch working directory, the file tools in the notes directory, and delegation to `project-execute` and `project-inspect`. Both project workers allow path-based tool calls in the launch working directory and notes directory, as well as all shell commands; their agent-specific rules deny subagent launches. Tools without a `path` or `file_path` argument are not covered by those path rules. Commands can access files outside these directories. Global and working-directory rules can override these permissions. Configure the referenced models and credentials in Pi before using them.
+The project agents use `C:/Users/acriha/.config/opencode/coordinator_notes` for request and report handoffs. `project-dispatch` exposes read, grep, find, ls, write, bash, and subagent tools; its agent-specific rules allow file tools in the notes directory and delegation to `project-execute`. The `project-inspect` delegation rule is currently commented out. Both project workers allow path-based tool calls in the launch working directory and notes directory, as well as all shell commands; their agent-specific rules deny subagent launches. Tools without a `path` or `file_path` argument are not covered by those path rules. Commands can access files outside these directories. Global and working-directory rules can override these permissions. Configure the referenced models and credentials in Pi before using them.
 
 ## Project-local agents (`.pi_local`)
 

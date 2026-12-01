@@ -39,14 +39,12 @@ export interface AgentDiscoveryResult {
  errors: string[];
 }
 
-import agentConfig from "./agents/agent-config.ts";
 import blank from "./agents/blank.ts";
-import piCustomize from "./agents/pi-customize.ts";
 import projectDispatch from "./agents/project-dispatch.ts";
 import projectExecute from "./agents/project-execute.ts";
 import projectInspect from "./agents/project-inspect.ts";
 
-const declarations: AgentDeclaration[] = [blank, projectDispatch, projectExecute, projectInspect, agentConfig, piCustomize];
+const declarations: AgentDeclaration[] = [blank, projectDispatch, projectExecute, projectInspect];
 const embedded: AgentConfig[] = declarations.map((agent) => ({
  ...agent,
  source: "user",

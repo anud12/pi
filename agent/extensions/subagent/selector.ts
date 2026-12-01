@@ -4,6 +4,7 @@ import { discoverAgents, embeddedAgents, type AgentConfig } from "./agents.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const RELOAD_STATE = Symbol.for("personal-pi-subagents.selector.reload");
 
 export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthorizer): () => AgentConfig | undefined {
   // Delegated processes already receive their own prompt and permission identity.
@@ -12,7 +13,22 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
     : embeddedAgents().find((agent) => agent.name === "blank");
   let originalTools: string[] | undefined;
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_shutdown", async (event) => {
+    if (event.reason === "reload" && selected) {
+      (globalThis as any)[RELOAD_STATE] = { name: selected.name, originalTools };
+    } else {
+      delete (globalThis as any)[RELOAD_STATE];
+    }
+  });
+
+  pi.on("session_start", async (event, ctx) => {
+    const saved = (globalThis as any)[RELOAD_STATE];
+    delete (globalThis as any)[RELOAD_STATE];
+    if (event.reason === "reload" && saved && !process.env.PI_PERMISSION_AGENT) {
+      originalTools = saved.originalTools;
+      await selectAgent(saved.name, ctx);
+      if (selected?.name !== saved.name) ctx.ui.notify(`Could not restore agent ${saved.name} after reload; selected ${selected?.name ?? "none"}.`, "warning");
+    }
     if (selected) ctx.ui.setStatus("selected-agent", `agent: ${selected.name}`);
   });
 
@@ -21,9 +37,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
     else delete event.systemPromptOptions.sections.selected_agent;
   });
 
-  pi.registerCommand("agent", {
-    description: "Choose an agent for the current session", 
-    handler: async (args, ctx) => {
+  const selectAgent: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"] = async (args, ctx) => {
       let allowed = false;
       const local = await discoverAgents(ctx.cwd, "user");
       if (local.projectAgentsDir) {
@@ -77,7 +91,10 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
       selected = agent;
       ctx.ui.setStatus("selected-agent", `agent: ${agent.name}`);
       ctx.ui.notify(`Selected agent: ${agent.name}`, "info");
-    },
+  };
+  pi.registerCommand("agent", {
+    description: "Choose an agent for the current session",
+    handler: selectAgent,
   });
   return () => selected;
 }

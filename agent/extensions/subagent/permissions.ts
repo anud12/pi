@@ -108,7 +108,21 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: () => Ag
       const value = input.path ?? input.file_path;
       requests = [{ kind: "tool", tool: event.toolName, path: typeof value === "string" ? path.resolve(ctx.cwd, value) : undefined }];
     }
-    for (const request of requests) if (!await permitted(request, root, ctx)) return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}` };
+    for (const request of requests) if (!await permitted(request, root, ctx)) {
+      const example: Record<string, string> = { kind: request.kind };
+      if (request.kind === "subagent") example.agent = request.agent ?? "";
+      else if (request.tool) example.tool = request.tool;
+      if (request.kind === "command") example.command = request.command ?? "";
+      else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
+      example.action = "allow";
+      const detail = request.kind === "tool" && request.path === undefined
+        ? " No path was supplied; path-scoped rules cannot match. Supply an explicit path if supported."
+        : "";
+      const warning = request.kind === "command"
+        ? " Command rules match the entire raw command; wildcards can include shell operators."
+        : "";
+      return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}.${detail} Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the rules array in ${path.join(root, ".pi", "permissions.json")} or ${path.join(getAgentDir(), "permissions.json")}, or update the agent's permissions. Check for overriding rules, invalid policy files, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
+    }
   });
   pi.on("user_bash", async (event, ctx) => {
     const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;

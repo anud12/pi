@@ -9,7 +9,7 @@ import { discoverAgents } from "../agents.ts";
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
   assert.deepEqual(agents.map((agent) => agent.name), [
-    "blank", "project-dispatch", "project-execute", "project-inspect", "agent-config", "pi-customize",
+    "blank", "project-dispatch", "project-execute", "project-inspect",
   ]);
   assert.equal(new Set(agents.map((agent) => agent.name)).size, agents.length);
   for (const agent of agents) {
@@ -27,28 +27,44 @@ test("blank permits all action kinds", async () => {
   ]);
 });
 
-test("dispatcher can use notes tools and delegate to project agents", async () => {
-  const dispatcher = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === "project-dispatch");
-  const tools = ["read", "grep", "find", "ls", "write"];
-  assert.deepEqual(dispatcher.tools, [...tools, "subagent"]);
-  for (const p of [".", "./**"]) {
-    assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === "read" && rule.path === p && rule.action === "allow"));
-  }
-  for (const tool of tools) {
-    for (const suffix of ["", "/**"]) {
-      assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === `C:/Users/acriha/.config/opencode/coordinator_notes${suffix}` && rule.action === "allow"));
+for (const [dispatcherName, workerNames] of [
+  ["project-dispatch", ["project-execute"]],
+]) {
+  test(`dispatcher ${dispatcherName} can use notes tools and delegate to project agents`, async () => {
+    const dispatcher = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === dispatcherName);
+    const tools = ["read", "grep", "find", "ls", "write"];
+    assert.equal(dispatcher.model, "local-llama/192.168.1.10", dispatcherName);
+    assert.deepEqual(dispatcher.tools, [...tools, ...(dispatcherName === "project-dispatch" ? ["bash"] : []), "subagent"]);
+    if (dispatcherName === "project-dispatch") {
+      assert.deepEqual(dispatcher.permissions.filter((rule) => rule.kind === "command"),
+        ["dir", "ls", "pwd", "find", "grep"].map((command) => ({ kind: "command", tool: "bash", command, action: "allow" })));
     }
-  }
-  for (const [agent, maxConcurrent] of [["project-execute", 1], ["project-inspect", 1]]) {
-    assert.ok(dispatcher.permissions.some((rule) => rule.kind === "subagent" && rule.agent === agent && rule.action === "allow" && rule.maxConcurrent === maxConcurrent));
-  }
-});
+    for (const tool of dispatcherName === "project-dispatch" ? ["read", "grep", "find", "ls"] : ["read"]) {
+      for (const p of [".", "./**"]) {
+        assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === p && rule.action === "allow"));
+      }
+    }
+    for (const tool of tools) {
+      for (const suffix of ["", "/**"]) {
+        assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === `C:/Users/acriha/.config/opencode/coordinator_notes${suffix}` && rule.action === "allow"));
+      }
+    }
+    for (const agent of workerNames) {
+      assert.ok(dispatcher.permissions.some((rule) => rule.kind === "subagent" && rule.agent === agent && rule.action === "allow" && rule.maxConcurrent === 1));
+    }
+  });
+}
 
 test("project workers allow project and handoff paths and unrestricted commands", async () => {
   const agents = (await discoverAgents(".", "user")).agents;
   for (const name of ["project-execute", "project-inspect"]) {
     const agent = agents.find((item) => item.name === name);
     assert.equal(agent.tools, undefined);
+    assert.equal(
+      agent.model,
+      { "project-execute": "openai/gpt-6-luna:medium", "project-inspect": "openai/gpt-6-luna:medium" }[name],
+      name,
+    );
     for (const p of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {
       assert.ok(agent.permissions.some((rule) => rule.kind === "tool" && rule.path === p && rule.action === "allow"));
     }
@@ -58,32 +74,9 @@ test("project workers allow project and handoff paths and unrestricted commands"
   assert.equal(agents.find((agent) => agent.name === "project-inspect").model, "openai/gpt-6-luna:medium");
 });
 
-test("agent-config declares scoped permissions", async () => {
-  const agent = (await discoverAgents(".", "user")).agents.find((item) => item.name === "agent-config");
-  assert.ok(agent.permissions.some((rule) => rule.kind === "tool" && rule.tool === "read" && rule.path.endsWith("/subagent/**")));
-  assert.ok(agent.permissions.some((rule) => rule.kind === "command" && rule.command === "npm --prefix C:/Users/acriha/.pi/agent/extensions/subagent test"));
-});
-
-test("pi-customize inherits the model and declares scoped file and approval permissions", async () => {
-  const agent = (await discoverAgents(".", "user")).agents.find((item) => item.name === "pi-customize");
-  assert.equal(agent.model, undefined);
-  for (const tool of ["read", "edit", "write"]) {
-    assert.ok(agent.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === "C:/Users/acriha/.pi/**" && rule.action === "allow"));
-  }
-  for (const tool of ["bash", "powershell"]) {
-    assert.ok(agent.permissions.some((rule) => rule.kind === "command" && rule.tool === tool && rule.command === "*" && rule.action === "ask"));
-  }
-  assert.deepEqual(agent.permissions.at(-1), {
-    kind: "command",
-    tool: "bash",
-    command: "npm --prefix C:/Users/acriha/.pi/agent/extensions/subagent test",
-    action: "allow",
-  });
-});
-
 test("project scope does not load embedded agent definitions", async () => {
   assert.deepEqual((await discoverAgents(".", "project")).agents, []);
-  assert.equal((await discoverAgents(".", "both")).agents.length, 6);
+  assert.equal((await discoverAgents(".", "both")).agents.length, 4);
 });
 
 // ---------------------------------------------------------------------------
@@ -114,7 +107,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
   });
   try {
     const userScope = await discoverAgents(root, "user");
-    assert.equal(userScope.agents.length, 6);
+    assert.equal(userScope.agents.length, 4);
     assert.equal(userScope.projectAgentsDir, path.join(root, ".pi_local"));
 
     const both = await discoverAgents(root, "both", undefined, { allowProjectCode: true });
@@ -124,7 +117,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
     assert.equal(reviewer.source, "project");
     assert.equal(reviewer.description, "Reviews diffs");
     assert.equal(reviewer.tools?.length, 2);
-    assert.equal(both.agents.length, 7);
+    assert.equal(both.agents.length, 5);
     assert.equal(both.errors.length, 0);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -153,7 +146,7 @@ test("requires explicit fourth-argument approval, reports directory in all scope
     }
     assert.equal(globalThis.__localAgentLoads, undefined);
     const user = await discoverAgents(root, "user", undefined, { allowProjectCode: true });
-    assert.equal(user.agents.length, 6);
+    assert.equal(user.agents.length, 4);
     assert.equal(globalThis.__localAgentLoads, undefined);
     const [project, both] = await Promise.all([
       discoverAgents(root, "project", undefined, { allowProjectCode: true }),
@@ -161,7 +154,7 @@ test("requires explicit fourth-argument approval, reports directory in all scope
     ]);
     assert.deepEqual(project.errors, []);
     assert.deepEqual(project.agents.map((agent) => agent.name), ["local"]);
-    assert.equal(both.agents.length, 7);
+    assert.equal(both.agents.length, 5);
     assert.equal(globalThis.__localAgentLoads, 1);
     assert.equal(globalThis.__localAgentFactories, 1);
     assert.equal((await discoverAgents(root, "project", undefined, { allowProjectCode: true })).agents.length, 1);
@@ -330,12 +323,12 @@ test("reports errors for missing entry points and broken imports", async () => {
   });
   try {
     const r1 = await discoverAgents(missingEntry, "both", undefined, { allowProjectCode: true });
-    assert.equal(r1.agents.length, 6);
+    assert.equal(r1.agents.length, 4);
     assert.equal(r1.errors.length, 1);
     assert.match(r1.errors[0], /does not point at a file/);
 
     const r2 = await discoverAgents(brokenImport, "both", undefined, { allowProjectCode: true });
-    assert.equal(r2.agents.length, 6);
+    assert.equal(r2.agents.length, 4);
     assert.equal(r2.errors.length, 1);
     assert.match(r2.errors[0], /Failed to load/);
   } finally {

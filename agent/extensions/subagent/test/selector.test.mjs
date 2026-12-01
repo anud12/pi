@@ -45,6 +45,28 @@ test("blank is selected initially and restores tools after selecting another age
   assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
 });
 
+test("reload restores the selected agent and original tools", async () => {
+  const before = harness();
+  await before.commands.agent("project-inspect", before.ctx);
+  await before.hooks.session_shutdown({ reason: "reload" });
+  const after = harness();
+  await after.hooks.session_start({ reason: "reload" }, after.ctx);
+  assert.equal(after.getSelected().name, "project-inspect");
+  await after.commands.agent("blank", after.ctx);
+  assert.deepEqual(after.getTools(), ["read", "bash", "write", "subagent"]);
+});
+
+test("reload warns if the saved agent no longer exists", async () => {
+  const key = Symbol.for("personal-pi-subagents.selector.reload");
+  globalThis[key] = { name: "removed-agent" };
+  const h = harness();
+  const messages = [];
+  h.ctx.ui.notify = (message, level) => messages.push({ message, level });
+  await h.hooks.session_start({ reason: "reload" }, h.ctx);
+  assert.equal(h.getSelected().name, "blank");
+  assert.ok(messages.some((item) => item.level === "warning" && item.message.includes("removed-agent")));
+});
+
 test("delegated processes retain their own agent identity", async () => {
   const previous = process.env.PI_PERMISSION_AGENT;
   process.env.PI_PERMISSION_AGENT = "project-inspect";

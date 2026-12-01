@@ -13,5 +13,9 @@
   "terminal": {
     "showTerminalProgress": false
   },
-  "cacheWarming": "streaming"
+  "cacheWarming": "streaming",
+  "images": {
+    "blockImages": false
+  },
+  "hideThinkingBlock": true
 }

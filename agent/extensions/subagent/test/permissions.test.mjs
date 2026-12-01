@@ -61,6 +61,21 @@ test("selected project rules are used directly; policy overrides and paths use t
   allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
 });
 
+test("denial messages explain policy root and scoped rules", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  f.select(project([]));
+  const find = await f.hooks.tool_call(tool("find", { path: "." }), f.ctx);
+  assert.match(find.reason, /Permission denied \(tool\): find/);
+  assert.ok(find.reason.includes(f.root));
+  assert.ok(find.reason.includes(JSON.stringify({ kind: "tool", tool: "find", path: f.cwd.replaceAll("\\", "/"), action: "allow" })));
+  const missing = await f.hooks.tool_call(tool("find"), f.ctx);
+  assert.match(missing.reason, /No path was supplied/);
+  const bash = await f.hooks.tool_call(tool("bash", { command: "find . -name README" }), f.ctx);
+  assert.ok(bash.reason.includes(JSON.stringify({ kind: "command", tool: "bash", command: "find . -name README", action: "allow" })));
+  assert.match(bash.reason, /wildcards can include shell operators/);
+});
+
 test("child project permissions are validated, default deny, and never load repository code", async (t) => {
   const f = await fixture(t);
   process.env.PI_PERMISSIONS_ROOT = f.root;

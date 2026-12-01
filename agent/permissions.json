@@ -1,5 +1,9 @@
 {
   "rules": [
-    { "kind": "subagent", "agent": "agent-config", "action": "allow" }
+    { "kind": "subagent", "agent": "agent-config", "action": "allow" },
+    { "kind": "tool", "tool": "codemode", "principal": "local-creative", "action": "allow" },
+    { "kind": "tool", "tool": "mcp__story__*", "principal": "local-creative", "action": "allow" },
+    { "kind": "tool", "tool": "mcp__comfyui__*", "principal": "local-creative", "action": "allow" },
+    { "kind": "tool", "tool": "mcp__tts__*", "principal": "local-creative", "action": "allow" }
   ]
 }
