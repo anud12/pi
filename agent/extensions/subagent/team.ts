@@ -38,6 +38,13 @@ export function teamFromAgent(agent: AgentConfig | undefined): TeamConfig {
 /** In-memory registry: name -> state. Survives for the session. */
 export const registry = new Map<string, AssociateState>();
 
+/** Currently focused associate (pinned, shown in the sidebar with a marker). */
+export let focused: string | undefined;
+
+export function setFocused(name: string | undefined): void {
+	focused = name;
+}
+
 export function ensureRegistered(cfg: TeamConfig): void {
 	for (const a of cfg.associates) {
 		if (!registry.has(a.name)) {
@@ -121,13 +128,33 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	});
 
 	pi.registerCommand("team", {
-		description: "Show the team roster",
-		handler: async (_args, ctx) => {
+		description: "Show the team roster; /team <name> focuses an associate",
+		handler: async (args, ctx) => {
 			ensureRegistered(teamFromAgent(getSelectedAgent()));
+			const name = args.trim();
+			if (name) {
+				if (!registry.has(name)) return ctx.ui.notify(`unknown associate: ${name}`, "error");
+				setFocused(name);
+				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
+			}
 			const rows = [...registry.values()].map((st) =>
-				`${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
+				`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
 			);
 			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
+		},
+	});
+
+	// cycle focus with ctrl+alt+t
+	pi.registerShortcut("ctrl+alt+t", {
+		description: "Cycle focused team associate",
+		handler: async (ctx) => {
+			ensureRegistered(teamFromAgent(getSelectedAgent()));
+			const names = [...registry.keys()];
+			if (!names.length) return ctx.ui.notify("team empty", "info");
+			const idx = focused ? names.indexOf(focused) : -1;
+			const next = names[(idx + 1) % names.length];
+			setFocused(next);
+			ctx.ui.notify(`focused ${next} (pinned)`, "info");
 		},
 	});
 
@@ -137,7 +164,7 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 		const render = (): string[] => {
 			const rows = [...registry.values()].map((st) => {
 				const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
-				return `${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
+				return `${st.name === focused ? ">" : " "}${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
 			});
 			return ["team", ...rows];
 		};
