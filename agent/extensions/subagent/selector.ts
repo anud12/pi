@@ -4,11 +4,11 @@ import { discoverAgents, embeddedAgents, type AgentConfig, type AgentDiscoveryRe
 import { getConfigValue, loadAgentConfig, saveAgentConfig, type AgentConfigValues } from "./agent-config.ts";
 import { loadSlotBindings, resolveAgentName, saveSlotBinding } from "./slots.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
+import { parseModelSpec } from "./model-spec.ts";
 
 type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
 type CommandContext = Parameters<CommandHandler>[1];
 
-const MODEL_SUFFIX_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const RELOAD_STATE = Symbol.for("personal-pi-subagents.selector.reload");
 
 export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthorizer): () => AgentConfig | undefined {
@@ -42,12 +42,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 
 	const applyToSession = async (agent: AgentConfig, ctx: CommandContext): Promise<boolean> => {
 		if (agent.model) {
-			const slash = agent.model.indexOf("/");
-			const provider = agent.model.slice(0, slash);
-			let reference = agent.model.slice(slash + 1);
-			const lastColon = reference.lastIndexOf(":");
-			const suffix = lastColon >= 0 ? reference.slice(lastColon + 1) : "";
-			if (MODEL_SUFFIX_LEVELS.has(suffix)) reference = reference.slice(0, lastColon);
+			const { provider, reference, thinking } = parseModelSpec(agent.model);
 			const model = ctx.modelRegistry
 				.getAvailable()
 				.find((item) => item.provider === provider && (item.id === reference || item.name === reference));
@@ -55,7 +50,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 				ctx.ui.notify(`Model unavailable for ${agent.name}: ${agent.model}`, "error");
 				return false;
 			}
-			if (MODEL_SUFFIX_LEVELS.has(suffix)) pi.setThinkingLevel(suffix as ThinkingLevel);
+			if (thinking) pi.setThinkingLevel(thinking as ThinkingLevel);
 		}
 		originalTools ??= pi.getActiveTools();
 		pi.setActiveTools(agent.tools ?? originalTools);

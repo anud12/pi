@@ -9,6 +9,12 @@
         {
           "id": "192.168.1.10_thinking",
           "name": "192.168.1.10",
+          "input": ["text", "image"],
+          "inputLimits": {
+            "images": {
+              "resize": { "maxWidth": 1568, "maxHeight": 1568, "maxBytes": 524288, "jpegQuality": 75 }
+            }
+          },
           "contextWindow": 185000,
           "maxTokens": 16384,
           "samplingParams": {
@@ -27,6 +33,12 @@
           "id": "192.168.1.10_thinking",
           "name": "192.168.1.10_thinking",
           "reasoning": true,
+          "input": ["text", "image"],
+          "inputLimits": {
+            "images": {
+              "resize": { "maxWidth": 1568, "maxHeight": 1568, "maxBytes": 524288, "jpegQuality": 75 }
+            }
+          },
           "contextWindow": 170000,
           "maxTokens": 16384,
           "samplingParams": {

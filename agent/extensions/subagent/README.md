@@ -28,8 +28,11 @@ To add an agent, create a file in `agents/` that default-exports an `AgentDeclar
 | --- | --- | --- |
 | `blank` | Inherits parent | General purpose |
 | `project-dispatch` | Local Qwen | Coordinate inspection and execution (executing agent configurable) |
-| `project-execute` | GPT-6 Luna, medium thinking | Implement and verify |
+| `project-execute` | GPT-6.1 Terra, low thinking | Implement and verify |
 | `project-inspect` | GPT-6 Luna, medium thinking | Investigate and write a report |
+| `project-write` | GPT-6 Luna, low thinking, OpenAI priority service tier (fast mode) | Write supplied information to specified files without analysis |
+
+For an individual subagent, append `:fast` to its OpenAI model declaration to request the priority service tier, for example `openai/gpt-6-luna:low:fast` (or `openai/gpt-6-luna:fast` without an explicit thinking level). Remove `:fast` to use the normal tier. This suffix is handled by the subagent extension when selecting or delegating an agent, not by Pi's general model selector. Priority availability and pricing depend on OpenAI; Pi's displayed cost may not reflect priority pricing.
 
 `blank` is selected by default at startup and session switches. On `/reload`, the selected agent is rediscovered and restored; if it cannot be restored, Pi warns and falls back to `blank`. Project-local agents still require authorization. Use `/agent` to choose an agent for the current session, or `/agent project-inspect` to choose one directly. Use `/agent blank` to return to the default agent and restore the original tool list; the current model remains unchanged. Selecting an agent does not start a subprocess. Delegated processes retain their own agent identity.
 
@@ -43,7 +46,7 @@ Resolution order when a name is invoked: an exact agent name always wins; otherw
 
 An agent can also declare `getPermissions(getConfig)`, which resolves its effective permission rules from its current configuration (the saved values are read through `getConfig`). This is for **embedded agents** (project-local permissions are serialized and cannot carry functions). The resolved rules drive tool/command/subagent permission checks, the per-agent concurrency limits, and the rules serialized into delegated subprocesses. `{{option}}` placeholders in an agent's `systemPrompt` are substituted from its saved values when the agent is selected for the session or delegated, so a configured value can shape the prompt.
 
-`project-dispatch` uses this to make its **executing agent** configurable: its `executor` option (default `project-execute`) re-points the dispatcher's subagent allow rule and concurrency limit at the chosen agent, and its prompt names it via `{{executor}}`. Configure it by selecting `project-dispatch` and using `/configure-agent-current` → *Executing agent*.
+`project-dispatch` makes its workers configurable: `executor` defaults to `project-execute`, `inspector` to `project-inspect`, and `writer` to `project-write`. Each option re-points its subagent allow rule and concurrency limit at the chosen agent, and the prompt names the configured agent via its placeholder. Select `project-dispatch` and use `/configure-agent-current` to change the executing, inspecting, or writing agent.
 
 `blank` permits all tools, shell commands, and subagent launches by default. Global and working-directory rules can override these permissions.
 
@@ -53,7 +56,7 @@ Agent-specific `subagent` allow rules may specify `maxConcurrent` as a positive 
 
 `project-dispatch` allows `read`, `grep`, `find`, and `ls` tool calls with explicit paths in the launch working directory and its descendants. It also exposes bash with agent-specific allowances for the exact commands `dir`, `ls`, `pwd`, `find`, and `grep` (without arguments); other commands remain subject to global and working-directory rules. These command permissions are not a sandbox.
 
-The project agents use `C:/Users/acriha/.config/opencode/coordinator_notes` for request and report handoffs. `project-dispatch` exposes read, grep, find, ls, write, bash, and subagent tools; its agent-specific rules allow file tools in the notes directory and delegation to `project-execute`. The `project-inspect` delegation rule is currently commented out. Both project workers allow path-based tool calls in the launch working directory and notes directory, as well as all shell commands; their agent-specific rules deny subagent launches. Tools without a `path` or `file_path` argument are not covered by those path rules. Commands can access files outside these directories. Global and working-directory rules can override these permissions. Configure the referenced models and credentials in Pi before using them.
+The project agents use `C:/Users/acriha/.config/opencode/coordinator_notes` for request and report handoffs. `project-dispatch` exposes read, grep, find, ls, write, bash, and subagent tools; its agent-specific rules allow file tools in the notes directory and delegation to the configured inspector, executor, and writer. The inspector and executor allow path-based tool calls in the launch working directory and notes directory, as well as all shell commands. `project-write` exposes only read, write, and edit, with path-based allowances for the same directories; its requests must supply exact content or edits. All three workers deny subagent launches. Tools without a `path` or `file_path` argument are not covered by those path rules. Commands can access files outside these directories. Global and working-directory rules can override these permissions. Configure the referenced models and credentials in Pi before using them.
 
 ## User agent files
 

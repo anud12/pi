@@ -54,6 +54,14 @@ test("blank is selected initially and restores tools after selecting another age
   assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
 });
 
+test("selecting a fast agent resolves the model and thinking level", async () => {
+  const h = harness();
+  await h.commands.agent("project-write", h.ctx);
+  assert.equal(h.getSelected().name, "project-write");
+  assert.equal(h.getModel().id, "gpt-6-luna");
+  assert.equal(h.getThinking(), "low");
+});
+
 test("reload restores the selected agent and original tools", async () => {
   const before = harness();
   await before.commands.agent("project-inspect", before.ctx);
@@ -97,7 +105,7 @@ test("footer displays saved slots at startup and updates executor after configur
   assert.equal(saveSlotBinding("coder", "blank_qwen"), true);
   await h.hooks.session_start({ reason: "startup" }, h.ctx);
   assert.equal(statuses["agent-slots"], "coder: blank_qwen");
-  h.ctx.modelRegistry.getAvailable = () => [{ provider: "local-llama", id: "192.168.1.10" }];
+  h.ctx.modelRegistry.getAvailable = () => [{ provider: "local-llama-thinking", id: "192.168.1.10_thinking" }];
   await h.commands.agent("project-dispatch", h.ctx);
   assert.match(statuses["agent-slots"], /executor: project-execute/);
   const queue = ["Executing agent — project-execute", "blank_qwen", "done"];

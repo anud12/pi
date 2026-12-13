@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { parseModelSpec } from "./model-spec.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -176,7 +177,9 @@ export async function runSingleAgent(
 
 	const args: string[] = ["--mode", "rpc", "--no-session"];
 	const inheritsDispatchConfig = !agent.model;
-	const model = agent.model ?? dispatchDefaults.model;
+	const configuredModel = agent.model ?? dispatchDefaults.model;
+	const modelSpec = parseModelSpec(configuredModel);
+	const model = modelSpec.model;
 	if (model) args.push("--model", model);
 	if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {
 		args.push("--thinking", dispatchDefaults.thinkingLevel);
@@ -341,6 +344,7 @@ export async function runSingleAgent(
 						...process.env,
 						PI_PERMISSIONS_ROOT: agent.source === "project" ? canonicalCwd(effectiveCwd) : dispatchDefaults.permissionsRoot,
 						PI_PERMISSION_AGENT: agentName,
+						PI_SUBAGENT_OPENAI_FAST: modelSpec.fast ? modelSpec.reference : undefined,
 						PI_PERMISSION_AGENT_SOURCE: agent.source,
 						PI_PERMISSION_AGENT_PERMISSIONS: JSON.stringify(agentRules(agent)),
 						// Never propagate an approval for a different task cwd.

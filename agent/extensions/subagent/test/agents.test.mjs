@@ -10,7 +10,7 @@ import { discoverAgents, embeddedAgents } from "../agents.ts";
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
-  for (const name of ["blank", "project-dispatch", "project-execute", "project-inspect"]) {
+  for (const name of ["blank", "project-dispatch", "project-execute", "project-inspect", "project-write"]) {
     assert.ok(agents.some((agent) => agent.name === name), name);
   }
   assert.equal(new Set(agents.map((agent) => agent.name)).size, agents.length);
@@ -41,12 +41,12 @@ test("blank permits all action kinds", async () => {
 });
 
 for (const [dispatcherName, workerNames] of [
-  ["project-dispatch", ["project-execute"]],
+  ["project-dispatch", ["project-execute", "project-inspect", "project-write"]],
 ]) {
   test(`dispatcher ${dispatcherName} can use notes tools and delegate to project agents`, async () => {
     const dispatcher = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === dispatcherName);
     const tools = ["read", "grep", "find", "ls", "write"];
-    assert.equal(dispatcher.model, "local-llama/192.168.1.10", dispatcherName);
+    assert.equal(dispatcher.model, "local-llama-thinking/192.168.1.10_thinking", dispatcherName);
     assert.deepEqual(dispatcher.tools, [...tools, ...(dispatcherName === "project-dispatch" ? ["bash"] : []), "subagent"]);
     if (dispatcherName === "project-dispatch") {
       assert.deepEqual(dispatcher.permissions.filter((rule) => rule.kind === "command"),
@@ -75,7 +75,7 @@ test("project workers allow project and handoff paths and unrestricted commands"
     assert.equal(agent.tools, undefined);
     assert.equal(
       agent.model,
-      { "project-execute": "openai/gpt-6-luna:medium", "project-inspect": "openai/gpt-6-luna:medium" }[name],
+      { "project-execute": "openai/gpt-6.1-terra:low", "project-inspect": "openai/gpt-6-luna:medium" }[name],
       name,
     );
     for (const p of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {

@@ -26,7 +26,9 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 }
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
+import { registerTeam } from "./team.ts";
 import { registerAgentSelector } from "./selector.ts";
+import { parseModelSpec } from "./model-spec.ts";
 import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { mapWithAgentLimits } from "./concurrency.ts";
 import { formatUsageStats, formatToolCall, getFinalOutput, isFailedResult, getFailureSummary, getResultOutput, truncateParallelOutput, truncateModelOutput, getDisplayItems, type UsageStats, type SingleResult, type SubagentDetails, type DisplayItem } from "./results.ts";
@@ -88,6 +90,13 @@ const SubagentParams = Type.Object({
 });
 
 export default function (pi: ExtensionAPI) {
+	pi.on("before_provider_request", (event, ctx) => {
+		const selected = parseModelSpec(getSelectedAgent()?.model);
+		const reference = process.env.PI_PERMISSION_AGENT ? process.env.PI_SUBAGENT_OPENAI_FAST : (selected.fast ? selected.reference : undefined);
+		if (!reference || ctx.model?.provider !== "openai" || (ctx.model.id !== reference && ctx.model.name !== reference)) return;
+		if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) return;
+		return { ...event.payload, service_tier: "priority" };
+	});
 	pi.registerShortcut("ctrl+alt+g", {
 		description: "Send a steering message to a running subagent",
 		handler: async (ctx) => {
@@ -764,4 +773,6 @@ export default function (pi: ExtensionAPI) {
 			return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 		},
 	});
+
+	registerTeam(pi);
 }

@@ -37,17 +37,15 @@ test("project-dispatch exposes a configurable executing agent", () => {
 test("the executor defaults to project-execute", () => {
   saveAgentConfig("project-dispatch", {});
   const rules = subagentRules(dispatch);
-  assert.equal(rules.length, 1);
-  assert.equal(rules[0].agent, "project-execute");
-  assert.equal(rules[0].maxConcurrent, 1);
+  assert.deepEqual(rules.map((rule) => rule.agent), ["project-inspect", "project-execute", "project-write"]);
+  assert.ok(rules.every((rule) => rule.maxConcurrent === 1));
 });
 
 test("configuring the executor re-points the subagent allow rule", () => {
   saveAgentConfig("project-dispatch", { executor: "project-inspect" });
   const rules = subagentRules(dispatch);
-  assert.equal(rules.length, 1);
-  assert.equal(rules[0].agent, "project-inspect");
-  assert.equal(rules[0].maxConcurrent, 1);
+  assert.deepEqual(rules.map((rule) => rule.agent), ["project-inspect", "project-inspect", "project-write"]);
+  assert.ok(rules.every((rule) => rule.maxConcurrent === 1));
   saveAgentConfig("project-dispatch", {});
 });
 

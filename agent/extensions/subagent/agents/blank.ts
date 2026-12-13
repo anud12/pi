@@ -6,7 +6,7 @@ const agent: AgentDeclaration = {
   permissions: [
     { kind: "tool", action: "allow" },
     { kind: "command", action: "allow" },
-    { kind: "subagent", action: "allow" },
+    { kind: "subagent", action: "allow", maxConcurrent: 20 },
   ],
   systemPrompt: `General-purpose assistant.`, 
 };
