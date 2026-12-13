@@ -2,7 +2,7 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text, Spacer } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runSingleAgent, resolveAgent, type DispatchDefaults } from "./runner.ts";
-import type { AgentConfig } from "./agents.ts";
+import { type AgentConfig, embeddedAgents } from "./agents.ts";
 import { getFinalOutput, isFailedResult, type SingleResult, type SubagentDetails } from "./results.ts";
 
 /** Per-associate runtime state. */
@@ -35,6 +35,15 @@ export function teamFromAgent(agent: AgentConfig | undefined): TeamConfig {
 	return agent?.team ?? { associates: [] };
 }
 
+/** Resolve the lead agent: selected agent, else the delegated identity from env. */
+export function resolveLeadAgent(getSelected: () => AgentConfig | undefined): AgentConfig | undefined {
+	const sel = getSelected();
+	if (sel) return sel;
+	const env = process.env.PI_PERMISSION_AGENT;
+	if (env) return embeddedAgents().find((a) => a.name === env);
+	return undefined;
+}
+
 /** In-memory registry: name -> state. Survives for the session. */
 export const registry = new Map<string, AssociateState>();
 
@@ -45,7 +54,21 @@ export function setFocused(name: string | undefined): void {
 	focused = name;
 }
 
-export function ensureRegistered(cfg: TeamConfig): void {
+export function ensureRegistered(cfg: TeamConfig, leadName?: string): void {
+	if (leadName && !registry.has(leadName)) {
+		// pseudo-associate so replies to the lead have a queue
+		registry.set(leadName, {
+			name: leadName,
+			subagent: leadName,
+			heartbeat_period: DEFAULT_HEARTBEAT,
+			scale_to_zero_after: Number.MAX_SAFE_INTEGER,
+			status: "running",
+			last_heartbeat: Date.now(),
+			missed: 0,
+			queue: [],
+			runs: 0,
+		});
+	}
 	for (const a of cfg.associates) {
 		if (!registry.has(a.name)) {
 			registry.set(a.name, {
@@ -110,9 +133,10 @@ export function healthTick(): void {
 /** Roster lines for /team output. */
 export function rosterLines(getSelected: () => AgentConfig | undefined): string[] {
 	const main = getSelected()?.name ?? "main";
+	const lead = registry.get(main);
 	return [
-		`${main === focused ? ">" : " "} ${main.padEnd(10)} ${"running ".padEnd(8)} q0 runs0 hb0s  (lead)`,
-		...[...registry.values()].map((st) =>
+		`${main === focused ? ">" : " "} ${main.padEnd(10)} ${"running ".padEnd(8)} q${lead?.queue.length ?? 0} runs0 hb0s  (lead)`,
+		...[...registry.values()].filter((st) => st.name !== main).map((st) =>
 			`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
 		),
 	];
@@ -121,7 +145,7 @@ export function rosterLines(getSelected: () => AgentConfig | undefined): string[
 /** Sidebar widget lines. */
 export function sidebarLines(getSelected: () => AgentConfig | undefined): string[] {
 	const main = getSelected()?.name ?? "main";
-	const rows = [...registry.values()].map((st) => {
+	const rows = [...registry.values()].filter((st) => st.name !== main).map((st) => {
 		const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
 		return `${st.name === focused ? ">" : " "}${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
 	});
@@ -143,9 +167,16 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 		label: "Enqueue",
 		description: "Post a message to a team associate's reply queue. With reply_to, the associate's answer is delivered back to that associate's queue tagged with job_id.",
 		parameters: EnqueueParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
-			ensureRegistered(teamFromAgent(getSelectedAgent()));
-			const id = await enqueue(params.name, "lead", params.message, params.job_id, params.reply_to);
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const main = resolveLeadAgent(getSelectedAgent)?.name ?? "main";
+			ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), main);
+			const id = await enqueue(params.name, main, params.message, params.job_id, params.reply_to);
+			// fire-and-forget: run the associate now so the queue does not stall
+			void drain(params.name, ctx.cwd, {
+				permissionsRoot: process.env.PI_PERMISSIONS_ROOT || ctx.cwd,
+				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+				thinkingLevel: ctx.thinkingLevel,
+			}).catch(() => {});
 			return { content: [{ type: "text", text: `enqueued ${id} -> ${params.name}` }] };
 		},
 	});
@@ -153,16 +184,22 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	pi.registerCommand("team", {
 		description: "Show the team roster; /team <name> focuses an associate",
 		handler: async (args, ctx) => {
-			ensureRegistered(teamFromAgent(getSelectedAgent()));
+			const main = resolveLeadAgent(getSelectedAgent)?.name ?? "main";
+			ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), main);
 			const name = args.trim();
+			if (name === "replies") {
+				const lead = registry.get(main);
+				const rows = (lead?.queue ?? []).map((m) => `[${m.job_id}] from ${m.from}: ${m.message.slice(0, 120)}`);
+				return ctx.ui.notify(rows.length ? rows.join("\n") : "no replies yet", "info");
+			}
 			if (name) {
-				const main = getSelectedAgent()?.name ?? "main";
+				const main = resolveLeadAgent(getSelectedAgent)?.name ?? "main";
 				if (name !== main && !registry.has(name)) return ctx.ui.notify(`unknown associate: ${name}`, "error");
 				setFocused(name);
 				refresh?.();
 				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
 			}
-			const rows = rosterLines(getSelectedAgent);
+			const rows = rosterLines(() => resolveLeadAgent(getSelectedAgent));
 			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
 		},
 	});
@@ -171,10 +208,10 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	pi.registerShortcut("ctrl+alt+t", {
 		description: "Cycle focused team associate",
 		handler: async (ctx) => {
-			ensureRegistered(teamFromAgent(getSelectedAgent()));
-			const names = [...registry.keys()];
+			const main = resolveLeadAgent(getSelectedAgent)?.name ?? "main";
+			ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), main);
+			const names = [...registry.keys()].filter((n) => n !== main);
 			if (!names.length) return ctx.ui.notify("team empty", "info");
-			const main = getSelectedAgent()?.name ?? "main";
 			const all = [main, ...names];
 			const idx = focused ? all.indexOf(focused) : -1;
 			const next = all[(idx + 1) % all.length];
@@ -186,8 +223,8 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 
 	// sidebar widget: one row per associate with status dot and queue depth
 	pi.on("session_start", (_event, ctx) => {
-		ensureRegistered(teamFromAgent(getSelectedAgent()));
-		const render = (): string[] => sidebarLines(getSelectedAgent);
+		ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), resolveLeadAgent(getSelectedAgent)?.name ?? "main");
+		const render = (): string[] => sidebarLines(() => resolveLeadAgent(getSelectedAgent));
 		refresh = () => ctx.ui.setWidget("team-sidebar", render());
 		refresh();
 		const timer = setInterval(() => {
