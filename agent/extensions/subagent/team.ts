@@ -153,11 +153,26 @@ export function sidebarLines(getSelected: () => AgentConfig | undefined): string
 }
 
 const EnqueueParams = Type.Object({
-	name: Type.String({ description: "Associate name to post to" }),
+	name: Type.String({ description: "Associate name to post to (rex, mia, ...)" }),
 	message: Type.String({ description: "Message body" }),
-	job_id: Type.Optional(Type.String({ description: "Job id for request/response" })),
-	reply_to: Type.Optional(Type.String({ description: "Associate to reply to when done" })),
+	job_id: Type.Optional(Type.String({ description: "Job id for request/response; auto-generated when omitted" })),
+	reply_to: Type.Optional(Type.String({ description: "Associate to receive the reply; defaults to the lead" })),
+	wait: Type.Optional(Type.Boolean({ description: "Block until the associate's reply lands in your queue", default: false })),
 });
+
+const WAIT_POLL_MS = 500;
+const WAIT_MAX_MS = 120000;
+
+/** Wait for a reply tagged with job_id to land in the given queue. */
+async function waitForReply(queue: AssociateState["queue"], job_id: string): Promise<string | undefined> {
+	const deadline = Date.now() + WAIT_MAX_MS;
+	while (Date.now() < deadline) {
+		const hit = queue.find((m) => m.job_id === job_id);
+		if (hit) return hit.message;
+		await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+	}
+	return undefined;
+}
 
 export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConfig | undefined): void {
 	/** Refreshes the sidebar widget; set once per session. */
@@ -168,16 +183,27 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 		description: "Post a message to a team associate's reply queue. With reply_to, the associate's answer is delivered back to that associate's queue tagged with job_id.",
 		parameters: EnqueueParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const main = resolveLeadAgent(getSelectedAgent)?.name ?? "main";
-			ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), main);
-			const id = await enqueue(params.name, main, params.message, params.job_id, params.reply_to);
+			const lead = resolveLeadAgent(getSelectedAgent);
+			const main = lead?.name ?? "main";
+			ensureRegistered(teamFromAgent(lead), main);
+			const st = registry.get(params.name);
+			if (!st) {
+				const available = [...registry.keys()].filter((n) => n !== main).join(", ") || "none";
+				return { content: [{ type: "text", text: `unknown associate: ${params.name}. Available: ${available}` }], isError: true };
+			}
+			const id = await enqueue(params.name, main, params.message, params.job_id, params.reply_to ?? main);
 			// fire-and-forget: run the associate now so the queue does not stall
 			void drain(params.name, ctx.cwd, {
 				permissionsRoot: process.env.PI_PERMISSIONS_ROOT || ctx.cwd,
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
 				thinkingLevel: ctx.thinkingLevel,
 			}).catch(() => {});
-			return { content: [{ type: "text", text: `enqueued ${id} -> ${params.name}` }] };
+			const leadQueue = registry.get(main)?.queue ?? [];
+			if (params.wait) {
+				const reply = await waitForReply(leadQueue, id);
+				return { content: [{ type: "text", text: reply ?? `job ${id} timed out after ${WAIT_MAX_MS / 1000}s` }] };
+			}
+			return { content: [{ type: "text", text: `enqueued ${id} -> ${params.name} (queue depth ${st.queue.length})` }] };
 		},
 	});
 
