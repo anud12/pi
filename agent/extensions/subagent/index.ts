@@ -774,5 +774,5 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	registerTeam(pi);
+	registerTeam(pi, getSelectedAgent);
 }

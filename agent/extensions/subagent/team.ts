@@ -1,9 +1,8 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text, Spacer } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runSingleAgent, resolveAgent, type DispatchDefaults } from "./runner.ts";
+import type { AgentConfig } from "./agents.ts";
 import { getFinalOutput, isFailedResult, type SingleResult, type SubagentDetails } from "./results.ts";
 
 /** Per-associate runtime state. */
@@ -31,18 +30,9 @@ export interface TeamConfig {
 const DEFAULT_HEARTBEAT = 30;
 const DEFAULT_SCALE = 15 * 60;
 
-/** Load team config: project .pi/team.json first, then extension dir team.json. */
-export function loadTeamConfig(cwd: string): TeamConfig {
-	const candidates = [path.join(cwd, ".pi", "team.json"), path.join(getAgentDir(), "extensions/subagent/team.json")];
-	for (const file of candidates) {
-		try {
-			const raw = JSON.parse(fs.readFileSync(file, "utf8")) as TeamConfig;
-			if (Array.isArray(raw.associates)) return raw;
-		} catch {
-			/* next */
-		}
-	}
-	return { associates: [] };
+/** The team declared by an agent; the agent defining it is the lead. */
+export function teamFromAgent(agent: AgentConfig | undefined): TeamConfig {
+	return agent?.team ?? { associates: [] };
 }
 
 /** In-memory registry: name -> state. Survives for the session. */
@@ -117,14 +107,14 @@ const EnqueueParams = Type.Object({
 	reply_to: Type.Optional(Type.String({ description: "Associate to reply to when done" })),
 });
 
-export function registerTeam(pi: ExtensionAPI): void {
+export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConfig | undefined): void {
 	pi.registerTool({
 		name: "enqueue",
 		label: "Enqueue",
 		description: "Post a message to a team associate's reply queue. With reply_to, the associate's answer is delivered back to that associate's queue tagged with job_id.",
 		parameters: EnqueueParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			ensureRegistered(loadTeamConfig(ctx.cwd));
+		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+			ensureRegistered(teamFromAgent(getSelectedAgent()));
 			const id = await enqueue(params.name, "lead", params.message, params.job_id, params.reply_to);
 			return { content: [{ type: "text", text: `enqueued ${id} -> ${params.name}` }] };
 		},
@@ -133,7 +123,7 @@ export function registerTeam(pi: ExtensionAPI): void {
 	pi.registerCommand("team", {
 		description: "Show the team roster",
 		handler: async (_args, ctx) => {
-			ensureRegistered(loadTeamConfig(ctx.cwd));
+			ensureRegistered(teamFromAgent(getSelectedAgent()));
 			const rows = [...registry.values()].map((st) =>
 				`${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
 			);
@@ -143,7 +133,7 @@ export function registerTeam(pi: ExtensionAPI): void {
 
 	// sidebar widget: one row per associate with status dot and queue depth
 	pi.on("session_start", (_event, ctx) => {
-		ensureRegistered(loadTeamConfig(ctx.cwd));
+		ensureRegistered(teamFromAgent(getSelectedAgent()));
 		const render = (): string[] => {
 			const rows = [...registry.values()].map((st) => {
 				const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
