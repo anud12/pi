@@ -247,6 +247,18 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 		},
 	});
 
+	// environment description: append team capabilities to the system prompt
+	pi.on("before_agent_start", (event) => {
+		const lead = resolveLeadAgent(getSelectedAgent);
+		const cfg = teamFromAgent(lead);
+		if (!cfg.associates.length) return undefined;
+		const main = lead?.name ?? "main";
+		const rows = cfg.associates.map((a) => `  - ${a.name} (blank agent, heartbeat ${a.heartbeat_period ?? 30}s, scale-to-zero ${a.scale_to_zero_after ?? 900}s)`).join("\n");
+		return {
+			systemPrompt: `${event.systemPrompt}\n\n## Team environment\nYou are the lead of a resident associate team. Associates:\n${rows}\nCapabilities:\n  - enqueue(name, message, job_id?, reply_to?, wait?) posts work to an associate; their answer lands in your reply queue tagged with job_id. wait=true blocks for the reply.\n  - /team shows the roster; /team <name> focuses and pins; /team replies reads your queue; ctrl+alt+t cycles focus.\n  - Associates are blank agents: resident processes that start with your session and stop when it ends; idle ones scale to zero and wake cold from their session file.\n  - bash, read, write and subagents are denied for you; enqueue is your only tool.`,
+		};
+	});
+
 	// sidebar widget: one row per associate with status dot and queue depth
 	pi.on("session_start", (_event, ctx) => {
 		ensureRegistered(teamFromAgent(resolveLeadAgent(getSelectedAgent)), resolveLeadAgent(getSelectedAgent)?.name ?? "main");
