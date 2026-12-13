@@ -136,6 +136,8 @@ const EnqueueParams = Type.Object({
 });
 
 export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConfig | undefined): void {
+	/** Refreshes the sidebar widget; set once per session. */
+	let refresh: (() => void) | undefined;
 	pi.registerTool({
 		name: "enqueue",
 		label: "Enqueue",
@@ -154,8 +156,10 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 			ensureRegistered(teamFromAgent(getSelectedAgent()));
 			const name = args.trim();
 			if (name) {
-				if (!registry.has(name)) return ctx.ui.notify(`unknown associate: ${name}`, "error");
+				const main = getSelectedAgent()?.name ?? "main";
+				if (name !== main && !registry.has(name)) return ctx.ui.notify(`unknown associate: ${name}`, "error");
 				setFocused(name);
+				refresh?.();
 				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
 			}
 			const rows = rosterLines(getSelectedAgent);
@@ -170,9 +174,12 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 			ensureRegistered(teamFromAgent(getSelectedAgent()));
 			const names = [...registry.keys()];
 			if (!names.length) return ctx.ui.notify("team empty", "info");
-			const idx = focused ? names.indexOf(focused) : -1;
-			const next = names[(idx + 1) % names.length];
+			const main = getSelectedAgent()?.name ?? "main";
+			const all = [main, ...names];
+			const idx = focused ? all.indexOf(focused) : -1;
+			const next = all[(idx + 1) % all.length];
 			setFocused(next);
+			refresh?.();
 			ctx.ui.notify(`focused ${next} (pinned)`, "info");
 		},
 	});
@@ -181,10 +188,11 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	pi.on("session_start", (_event, ctx) => {
 		ensureRegistered(teamFromAgent(getSelectedAgent()));
 		const render = (): string[] => sidebarLines(getSelectedAgent);
-		ctx.ui.setWidget("team-sidebar", render());
+		refresh = () => ctx.ui.setWidget("team-sidebar", render());
+		refresh();
 		const timer = setInterval(() => {
 			healthTick();
-			ctx.ui.setWidget("team-sidebar", render());
+			refresh();
 		}, 5000);
 		ctx.ui.setWidget("team-sidebar", render(), { placement: "belowEditor" });
 	});
