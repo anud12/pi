@@ -132,6 +132,8 @@ export interface SingleResult {
 	terminationSignal?: NodeJS.Signals;
 	elapsedMs?: number;
 	step?: number;
+	/** OS pid of the spawned pi process, when available. */
+	pid?: number;
 }
 
 export interface SubagentDetails {

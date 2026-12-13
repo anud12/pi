@@ -80,6 +80,8 @@ export interface DispatchDefaults {
 	permissionsRoot: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Persistent session file for the spawned process; omit for --no-session. */
+	sessionFile?: string;
 }
 
 interface ProcessOutcome {
@@ -175,7 +177,7 @@ export async function runSingleAgent(
 		);
 	}
 
-	const args: string[] = ["--mode", "rpc", "--no-session"];
+	const args: string[] = ["--mode", "rpc", ...(dispatchDefaults.sessionFile ? ["--session", dispatchDefaults.sessionFile] : ["--no-session"])];
 	const inheritsDispatchConfig = !agent.model;
 	const configuredModel = agent.model ?? dispatchDefaults.model;
 	const modelSpec = parseModelSpec(configuredModel);
@@ -317,6 +319,9 @@ export async function runSingleAgent(
 			};
 
 			let proc: ReturnType<typeof spawn>;
+			const capturePid = (p: ReturnType<typeof spawn>) => {
+				if (p?.pid) currentResult.pid = p.pid;
+			};
 			const finish = (result: ProcessOutcome) => {
 				if (settled) return;
 				settled = true;
@@ -354,6 +359,7 @@ export async function runSingleAgent(
 					shell: false,
 					stdio: ["pipe", "pipe", "pipe"],
 				});
+				capturePid(proc);
 			} catch (error) {
 				finish({
 					code: null,

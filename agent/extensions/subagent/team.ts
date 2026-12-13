@@ -2,6 +2,8 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text, Spacer } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runSingleAgent, resolveAgent, type DispatchDefaults } from "./runner.ts";
+import * as path from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, embeddedAgents } from "./agents.ts";
 import { getFinalOutput, isFailedResult, type SingleResult, type SubagentDetails } from "./results.ts";
 
@@ -16,6 +18,10 @@ export interface AssociateState {
 	missed: number;
 	queue: Array<{ job_id: string; from: string; message: string }>;
 	runs: number;
+	/** Persistent session file so an external pi process can attach. */
+	session_path?: string;
+	/** OS pid of the live associate process, when running. */
+	pid?: number;
 }
 
 export interface TeamConfig {
@@ -110,7 +116,19 @@ export async function drain(name: string, cwd: string, defaults: DispatchDefault
 	st.runs++;
 	try {
 		const resolved = await resolveAgent(cwd, "user", st.subagent);
-		const result = await runSingleAgent(defaults, resolved, st.name, item.message, undefined, undefined, onUpdate, makeDetails);
+		const sessionFile = path.join(getAgentDir(), "sessions", `team_${st.name}.jsonl`);
+		st.session_path = sessionFile;
+		const result = await runSingleAgent(
+			{ ...defaults, sessionFile },
+			resolved,
+			st.name,
+			item.message,
+			undefined,
+			undefined,
+			undefined,
+			makeDetails,
+		);
+		if (result.pid) st.pid = result.pid;
 		const out = getFinalOutput(result.messages) || result.stderr || "(no output)";
 		const requester = registry.get(item.from);
 		if (requester) requester.queue.push({ job_id: item.job_id, from: name, message: out });
@@ -226,6 +244,19 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
 			}
 			const rows = rosterLines(() => resolveLeadAgent(getSelectedAgent));
+			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
+		},
+	});
+
+	pi.registerCommand("teaminfo", {
+		description: "Print attach info per associate (pid, session file)",
+		handler: async (_args, ctx) => {
+			const lead = resolveLeadAgent(getSelectedAgent);
+			const main = lead?.name ?? "main";
+			ensureRegistered(teamFromAgent(lead), main);
+			const rows = [...registry.values()]
+				.filter((st) => st.name !== main)
+				.map((st) => `${st.name}  pid=${st.pid ?? "-"}  session=${st.session_path ?? "-"}  attach: pi --session "${st.session_path ?? "-"}"`);
 			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
 		},
 	});
