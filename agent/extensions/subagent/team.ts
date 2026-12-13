@@ -137,9 +137,13 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 				setFocused(name);
 				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
 			}
-			const rows = [...registry.values()].map((st) =>
-				`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
-			);
+			const main = getSelectedAgent()?.name ?? "main";
+			const rows = [
+				`${main === focused ? ">" : " "} ${main.padEnd(10)} ${"running ".padEnd(8)} q0 runs0 hb0s  (lead)`,
+				...[...registry.values()].map((st) =>
+					`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
+				),
+			];
 			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
 		},
 	});
@@ -162,11 +166,12 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	pi.on("session_start", (_event, ctx) => {
 		ensureRegistered(teamFromAgent(getSelectedAgent()));
 		const render = (): string[] => {
+			const main = getSelectedAgent()?.name ?? "main";
 			const rows = [...registry.values()].map((st) => {
 				const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
 				return `${st.name === focused ? ">" : " "}${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
 			});
-			return ["team", ...rows];
+			return ["team", `● ${main.padEnd(10)} (lead)`, ...rows];
 		};
 		ctx.ui.setWidget("team-sidebar", render());
 		const timer = setInterval(() => {
