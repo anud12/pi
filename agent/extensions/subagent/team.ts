@@ -3,6 +3,7 @@ import { Container, Text, Spacer } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runSingleAgent, resolveAgent, type DispatchDefaults } from "./runner.ts";
 import * as path from "node:path";
+import * as fs from "node:fs";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, embeddedAgents } from "./agents.ts";
 import { getFinalOutput, isFailedResult, type SingleResult, type SubagentDetails } from "./results.ts";
@@ -118,8 +119,11 @@ export async function drain(name: string, cwd: string, defaults: DispatchDefault
 		const resolved = await resolveAgent(cwd, "user", st.subagent);
 		const sessionFile = path.join(getAgentDir(), "sessions", `team_${st.name}.jsonl`);
 		st.session_path = sessionFile;
+		// isolate the associate's policy root so it does not inherit the lead's cwd policy
+		const ownRoot = path.join(getAgentDir(), "sessions", `team_${st.name}`);
+		fs.mkdirSync(ownRoot, { recursive: true });
 		const result = await runSingleAgent(
-			{ ...defaults, sessionFile },
+			{ ...defaults, sessionFile, permissionsRoot: ownRoot },
 			resolved,
 			st.name,
 			item.message,
