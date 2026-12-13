@@ -107,6 +107,27 @@ export function healthTick(): void {
 	}
 }
 
+/** Roster lines for /team output. */
+export function rosterLines(getSelected: () => AgentConfig | undefined): string[] {
+	const main = getSelected()?.name ?? "main";
+	return [
+		`${main === focused ? ">" : " "} ${main.padEnd(10)} ${"running ".padEnd(8)} q0 runs0 hb0s  (lead)`,
+		...[...registry.values()].map((st) =>
+			`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
+		),
+	];
+}
+
+/** Sidebar widget lines. */
+export function sidebarLines(getSelected: () => AgentConfig | undefined): string[] {
+	const main = getSelected()?.name ?? "main";
+	const rows = [...registry.values()].map((st) => {
+		const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
+		return `${st.name === focused ? ">" : " "}${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
+	});
+	return ["team", `● ${main.padEnd(10)} (lead)`, ...rows];
+}
+
 const EnqueueParams = Type.Object({
 	name: Type.String({ description: "Associate name to post to" }),
 	message: Type.String({ description: "Message body" }),
@@ -137,13 +158,7 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 				setFocused(name);
 				return ctx.ui.notify(`focused ${name} (pinned)`, "info");
 			}
-			const main = getSelectedAgent()?.name ?? "main";
-			const rows = [
-				`${main === focused ? ">" : " "} ${main.padEnd(10)} ${"running ".padEnd(8)} q0 runs0 hb0s  (lead)`,
-				...[...registry.values()].map((st) =>
-					`${st.name === focused ? ">" : " "} ${st.name.padEnd(10)} ${st.status.padEnd(8)} q${st.queue.length} runs${st.runs} hb${Math.round((Date.now() - st.last_heartbeat) / 1000)}s`,
-				),
-			];
+			const rows = rosterLines(getSelectedAgent);
 			ctx.ui.notify(rows.length ? rows.join("\n") : "team empty", "info");
 		},
 	});
@@ -165,14 +180,7 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	// sidebar widget: one row per associate with status dot and queue depth
 	pi.on("session_start", (_event, ctx) => {
 		ensureRegistered(teamFromAgent(getSelectedAgent()));
-		const render = (): string[] => {
-			const main = getSelectedAgent()?.name ?? "main";
-			const rows = [...registry.values()].map((st) => {
-				const dot = st.status === "running" ? "●" : st.status === "queued" ? "▣" : "◐";
-				return `${st.name === focused ? ">" : " "}${dot} ${st.name.padEnd(10)} q${st.queue.length}`;
-			});
-			return ["team", `● ${main.padEnd(10)} (lead)`, ...rows];
-		};
+		const render = (): string[] => sidebarLines(getSelectedAgent);
 		ctx.ui.setWidget("team-sidebar", render());
 		const timer = setInterval(() => {
 			healthTick();
