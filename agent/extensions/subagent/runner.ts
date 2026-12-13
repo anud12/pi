@@ -348,7 +348,8 @@ export async function runSingleAgent(
 					env: {
 						...process.env,
 						PI_PERMISSIONS_ROOT: agent.source === "project" ? canonicalCwd(effectiveCwd) : dispatchDefaults.permissionsRoot,
-						PI_PERMISSION_AGENT: agentName,
+						// principal is the declared agent (blank), so the child inherits its declaration's rules
+						PI_PERMISSION_AGENT: agent.name,
 						PI_SUBAGENT_OPENAI_FAST: modelSpec.fast ? modelSpec.reference : undefined,
 						PI_PERMISSION_AGENT_SOURCE: agent.source,
 						PI_PERMISSION_AGENT_PERMISSIONS: JSON.stringify(agentRules(agent)),
