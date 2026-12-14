@@ -16,6 +16,7 @@ export class UiBridge {
 	private seq = 0;
 	private pending = new Map<string, (ev: Event) => void>();
 	readonly events: Event[] = [];
+	private handlers: ((ev: Event) => void)[] = [];
 
 	constructor(opts: BridgeOptions) {
 		this.proc = spawn(opts.binary, [], { stdio: ["pipe", "inherit", "pipe"] });
@@ -32,6 +33,7 @@ export class UiBridge {
 					resolve(ev);
 				}
 			}
+			for (const h of this.handlers) h(ev);
 		});
 		this.proc.stdin.write(encode({ t: "hello", version: PROTOCOL_VERSION }));
 	}
@@ -56,6 +58,11 @@ export class UiBridge {
 		this.send({ t: "set_widget", id, lines });
 	}
 
+	/** Push a semantic theme palette (token -> hex color). */
+	setTheme(colors: Record<string, string>): void {
+		this.send({ t: "theme", colors });
+	}
+
 	/** Opens a dialog and resolves with the renderer's result event. */
 	dialog(kind: "select" | "confirm" | "input", title: string, options?: string[], defaultValue?: string): Promise<Event & { t: "dialog_result" }> {
 		const id = `d${this.seq++}`;
@@ -66,6 +73,14 @@ export class UiBridge {
 	async select(title: string, options: string[]): Promise<string | undefined> {
 		const ev = await this.dialog("select", title, options);
 		return ev.cancelled ? undefined : ev.value;
+	}
+
+	/** Subscribe to all renderer events (actions, editor_submit, ...). */
+	onEvent(handler: (ev: Event) => void): () => void {
+		this.handlers.push(handler);
+		return () => {
+			this.handlers = this.handlers.filter((h) => h !== handler);
+		};
 	}
 
 	close(): void {

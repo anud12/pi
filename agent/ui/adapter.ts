@@ -94,4 +94,14 @@ export class UiAdapter {
 	async custom<T>(factory: unknown): Promise<T> {
 		return this.host.custom<T>(factory);
 	}
+
+	/** Push a semantic theme palette to the frontend. */
+	setTheme(colors: Record<string, string>): void {
+		if (this.active) this.bridge.setTheme(colors);
+	}
+
+	/** Subscribe to renderer events (editor_submit, actions). */
+	onEvent(handler: (ev: import("./protocol/protocol.ts").Event) => void): () => void {
+		return this.bridge.onEvent(handler);
+	}
 }

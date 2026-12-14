@@ -1,6 +1,7 @@
 //! UI intent protocol mirror of ../protocol/protocol.ts.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TranscriptEntry {
@@ -40,6 +41,8 @@ pub enum Intent {
     },
     #[serde(rename = "close_dialog")]
     CloseDialog { id: String },
+    #[serde(rename = "theme")]
+    Theme { colors: HashMap<String, String> },
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -59,6 +62,8 @@ pub enum Event {
     },
     #[serde(rename = "action")]
     Action { action: String },
+    #[serde(rename = "editor_submit")]
+    EditorSubmit { text: String },
 }
 
 impl Event {

@@ -35,6 +35,18 @@ export default function (pi: ExtensionAPI) {
 			custom: <T,>(f: unknown) => hostCtx?.ui.custom<T>(f as never) ?? Promise.resolve(undefined as T),
 		};
 		adapter = new UiAdapter(bridge, hostProxy);
+		// Push a default semantic palette so the frontend styles by token.
+		adapter.setTheme({
+			userMessage: "#00d7d7",
+			assistantMessage: "#ffffff",
+			toolOutput: "#808080",
+			error: "#ff5c5c",
+			muted: "#9e9e9e",
+		});
+		// Forward editor submissions back as notifications for now.
+		adapter.onEvent((ev) => {
+			if (ev.t === "editor_submit") hostCtx?.ui.notify(`editor: ${ev.text}`, "info");
+		});
 		return adapter;
 	}
 

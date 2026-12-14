@@ -2,6 +2,7 @@
 //! Reads NDJSON intents from stdin, renders with ratatui, emits events on stdout.
 
 mod app;
+mod markdown;
 mod protocol;
 
 use std::io::{BufRead, Write};
@@ -164,6 +165,13 @@ fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
                 app.dialog = None;
             }
         }
+        Intent::Theme { colors } => {
+            for (k, v) in colors {
+                if let Some(c) = crate::app::parse_color(&v) {
+                    app.theme.insert(k, c);
+                }
+            }
+        }
     }
     let _ = out;
 }
@@ -214,7 +222,10 @@ fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
             }
             KeyCode::End => app.follow = true,
             KeyCode::Enter => {
-                if let Some(d) = app.dialog.take() {
+                if app.dialog.is_none() && !app.editor.is_empty() {
+                    let text = std::mem::take(&mut app.editor);
+                    emit(out, &Event::EditorSubmit { text });
+                } else if let Some(d) = app.dialog.take() {
                     match d.kind.as_str() {
                         "select" => emit(out, &Event::DialogResult {
                             id: d.id,
@@ -241,6 +252,8 @@ fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
                         emit(out, &Event::DialogResult { id, value, index: None, cancelled: None });
                         app.dialog = None;
                     }
+                } else {
+                    app.editor.push(c);
                 }
             }
             KeyCode::Backspace => {
@@ -248,6 +261,8 @@ fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
                     if d.kind == "input" {
                         d.input.pop();
                     }
+                } else {
+                    app.editor.pop();
                 }
             }
             _ => {}

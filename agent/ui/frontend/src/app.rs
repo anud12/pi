@@ -7,7 +7,9 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
     Frame,
 };
+use std::collections::HashMap;
 
+use crate::markdown::render_md;
 use crate::protocol::TranscriptEntry;
 
 pub struct DialogState {
@@ -27,7 +29,22 @@ pub struct App {
     pub status_kind: String,
     pub widgets: Vec<(String, Vec<String>)>,
     pub dialog: Option<DialogState>,
+    pub theme: HashMap<String, Color>,
+    pub editor: String,
     pub should_exit: bool,
+}
+
+pub fn parse_color(s: &str) -> Option<Color> {
+    let s = s.trim();
+    if let Some(hex) = s.strip_prefix('#') {
+        if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            return Some(Color::Rgb(r, g, b));
+        }
+    }
+    None
 }
 
 impl App {
@@ -40,18 +57,33 @@ impl App {
             status_kind: "info".into(),
             widgets: Vec::new(),
             dialog: None,
+            theme: HashMap::new(),
+            editor: String::new(),
             should_exit: false,
         }
     }
 
-    fn role_style(role: &str) -> Style {
-        match role {
-            "user" => Style::default().fg(Color::Cyan),
-            "assistant" => Style::default().fg(Color::White),
-            "tool" => Style::default().fg(Color::DarkGray),
-            "error" => Style::default().fg(Color::Red),
-            _ => Style::default().fg(Color::Gray),
-        }
+    /// Resolve a semantic token to a color, falling back to a default.
+    fn token(&self, name: &str, fallback: Color) -> Color {
+        self.theme.get(name).copied().unwrap_or(fallback)
+    }
+
+    fn themed_role_style(&self, role: &str) -> Style {
+        let token = match role {
+            "user" => "userMessage",
+            "assistant" => "assistantMessage",
+            "tool" => "toolOutput",
+            "error" => "error",
+            _ => "muted",
+        };
+        let fallback = match role {
+            "user" => Color::Cyan,
+            "assistant" => Color::White,
+            "tool" => Color::DarkGray,
+            "error" => Color::Red,
+            _ => Color::Gray,
+        };
+        Style::default().fg(self.token(token, fallback))
     }
 
     fn status_style(&self) -> Style {
@@ -70,6 +102,7 @@ impl App {
                 Constraint::Min(3),
                 Constraint::Length(if self.status.is_empty() { 0 } else { 1 }),
                 Constraint::Length(self.widget_lines_len() as u16),
+                Constraint::Length(1),
                 Constraint::Length(1),
             ])
             .split(area);
@@ -94,6 +127,14 @@ impl App {
             .style(Style::default().bg(Color::DarkGray)),
             chunks[3],
         );
+        // Editor input line.
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled("> ", Style::default().fg(Color::Cyan)),
+                Span::raw(self.editor.clone()),
+            ])),
+            chunks[4],
+        );
 
         if self.dialog.is_some() {
             self.draw_dialog(f, area);
@@ -114,14 +155,10 @@ impl App {
         let items: Vec<ListItem> = window
             .iter()
             .map(|e| {
+                let style = self.themed_role_style(&e.role);
                 let head = format!("[{}]", e.role);
-                let mut lines = vec![Line::from(Span::styled(
-                    head,
-                    Self::role_style(&e.role).add_modifier(Modifier::BOLD),
-                ))];
-                for l in e.text.lines() {
-                    lines.push(Line::from(Span::styled(l.to_string(), Self::role_style(&e.role))));
-                }
+                let mut lines = vec![Line::from(Span::styled(head, style.add_modifier(Modifier::BOLD)))];
+                lines.extend(render_md(&e.text, style));
                 ListItem::new(lines)
             })
             .collect();
