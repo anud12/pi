@@ -21,6 +21,7 @@ export interface HostUI {
 	custom<T>(factory: unknown): Promise<T>;
 	setHeader?(factory: unknown): void;
 	setFooter?(factory: unknown): void;
+	setEditorComponent?(factory: unknown): void;
 }
 
 /** Minimal structural view of a pi-tui Component used by custom(). */
@@ -105,6 +106,8 @@ export class UiAdapter {
 	private bridge: UiBridge;
 	private host: HostUI;
 	private palette: Record<string, string> = {};
+	private editorComp: CustomComponent | undefined;
+	private editorUnsub: () => void = () => {};
 
 	constructor(bridge: UiBridge, host: HostUI) {
 		this.bridge = bridge;
@@ -239,6 +242,43 @@ export class UiAdapter {
 	setFooter(factory: unknown): void {
 		if (!this.active) return this.host.setFooter?.(factory);
 		this.driveRegion(factory as never, (lines) => this.bridge.send({ t: "set_footer", lines }));
+	}
+
+	/**
+	 * setEditorComponent: hand the editor region to a custom component. Keys are
+	 * forwarded as editor_key; render() output replaces the default prompt line.
+	 * Pass undefined to restore the built-in editor.
+	 */
+	setEditorComponent(factory?: unknown): void {
+		if (!this.active) return this.host.setEditorComponent?.(factory);
+		this.editorUnsub();
+		this.editorUnsub = () => {};
+		this.editorComp = undefined;
+		if (factory === undefined) {
+			this.bridge.send({ t: "clear_editor" });
+			return;
+		}
+		const theme = makeThemeShim(this.palette);
+		const comp = factory({ requestRender: () => {} }, theme, { matches: () => false }) as CustomComponent;
+		this.editorComp = comp;
+		const push = () => {
+			try {
+				this.bridge.send({ t: "set_editor", lines: comp.render(80) ?? [] });
+			} catch {
+				/* keep last frame */
+			}
+		};
+		this.editorUnsub = this.bridge.onEvent((ev) => {
+			if (ev.t === "editor_key") {
+				try {
+					comp.handleInput?.(keyToInput(ev.key));
+				} catch {
+					/* ignore */
+				}
+				push();
+			}
+		});
+		push();
 	}
 
 	/** Push a semantic theme palette to the frontend and retain it for custom(). */

@@ -36,6 +36,9 @@ pub struct App {
     pub widgets: Vec<(String, Vec<String>)>,
     pub header_lines: Vec<String>,
     pub footer_lines: Vec<String>,
+    pub editor_lines: Vec<String>,
+    pub editor_active: bool,
+    pub editor_rect: Rect,
     pub dialog: Option<DialogState>,
     pub theme: HashMap<String, Color>,
     pub editor: String,
@@ -68,6 +71,9 @@ impl App {
             widgets: Vec::new(),
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            editor_lines: Vec::new(),
+            editor_active: false,
+            editor_rect: Rect::default(),
             dialog: None,
             theme: HashMap::new(),
             editor: String::new(),
@@ -146,14 +152,24 @@ impl App {
             .style(Style::default().bg(Color::DarkGray)),
             chunks[4],
         );
-        // Editor input line.
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled("> ", Style::default().fg(Color::Cyan)),
-                Span::raw(self.editor.clone()),
-            ])),
-            chunks[5],
-        );
+        self.editor_rect = chunks[5];
+        // Editor region: custom component lines when active, else the default prompt.
+        if self.editor_active && !self.editor_lines.is_empty() {
+            let lines: Vec<Line> = self
+                .editor_lines
+                .iter()
+                .map(|l| Line::from(Span::raw(l.replace('\u{1}', ""))))
+                .collect();
+            f.render_widget(Paragraph::new(lines), chunks[5]);
+        } else {
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled("> ", Style::default().fg(Color::Cyan)),
+                    Span::raw(self.editor.clone()),
+                ])),
+                chunks[5],
+            );
+        }
         self.draw_lines(f, chunks[6], &self.footer_lines, Color::DarkGray);
 
         if let Some(c) = &self.custom {

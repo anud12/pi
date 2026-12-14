@@ -92,6 +92,19 @@ fn main() {
             app.last_custom_width = None;
         }
 
+        // Place the hardware cursor at the custom editor's marker (for IME).
+        if app.editor_active {
+            if let Some((row, col)) = editor_cursor(&app.editor_lines) {
+                let r = app.editor_rect;
+                execute!(
+                    std::io::stdout(),
+                    crossterm::cursor::MoveTo(r.x + col, r.y + row),
+                    crossterm::cursor::Show
+                )
+                .ok();
+            }
+        }
+
         // drain pending messages
         let mut dirty = false;
         while let Ok(msg) = rx.try_recv() {
@@ -198,8 +211,26 @@ fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
         }
         Intent::SetHeader { lines } => app.header_lines = lines,
         Intent::SetFooter { lines } => app.footer_lines = lines,
+        Intent::SetEditor { lines } => {
+            app.editor_lines = lines;
+            app.editor_active = true;
+        }
+        Intent::ClearEditor => {
+            app.editor_lines.clear();
+            app.editor_active = false;
+        }
     }
     let _ = out;
+}
+
+/// Locate the CURSOR_MARKER (\u{1}) in the editor lines; returns (row, col).
+fn editor_cursor(lines: &[String]) -> Option<(u16, u16)> {
+    for (row, l) in lines.iter().enumerate() {
+        if let Some(col) = l.find('\u{1}') {
+            return Some((row as u16, col as u16));
+        }
+    }
+    None
 }
 
 fn key_name(code: KeyCode) -> String {
@@ -223,6 +254,13 @@ fn key_name(code: KeyCode) -> String {
 }
 
 fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
+    // While a custom editor is active, forward keys to it.
+    if app.editor_active {
+        if let KeyEvent::Key(k) = key {
+            emit(out, &Event::EditorKey { key: key_name(k.code) });
+            return false;
+        }
+    }
     // While a custom screen owns the area, forward every key to it.
     if let Some(c) = &app.custom {
         if let KeyEvent::Key(k) = key {

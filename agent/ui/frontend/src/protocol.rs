@@ -53,6 +53,10 @@ pub enum Intent {
     SetHeader { lines: Vec<String> },
     #[serde(rename = "set_footer")]
     SetFooter { lines: Vec<String> },
+    #[serde(rename = "set_editor")]
+    SetEditor { lines: Vec<String> },
+    #[serde(rename = "clear_editor")]
+    ClearEditor,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -78,6 +82,8 @@ pub enum Event {
     CustomKey { id: String, key: String },
     #[serde(rename = "custom_resize")]
     CustomResize { id: String, width: usize },
+    #[serde(rename = "editor_key")]
+    EditorKey { key: String },
 }
 
 impl Event {
