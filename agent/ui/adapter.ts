@@ -19,6 +19,8 @@ export interface HostUI {
 	setWidget(key: string, content: unknown, options?: { placement?: string }): void;
 	editor(title: string, prefill?: string): Promise<string | undefined>;
 	custom<T>(factory: unknown): Promise<T>;
+	setHeader?(factory: unknown): void;
+	setFooter?(factory: unknown): void;
 }
 
 /** Minimal structural view of a pi-tui Component used by custom(). */
@@ -28,14 +30,46 @@ export interface CustomComponent {
 	invalidate?(): void;
 }
 
-/** A theme shim whose helpers return plain (unstyled) strings. */
-function makeThemeShim() {
-	const id = (s: string) => s;
+/** Parse "#rrggbb" to [r,g,b]; null when unparseable. */
+function hexToRgb(hex: string): [number, number, number] | null {
+	const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+	if (!m) return null;
+	const n = parseInt(m[1], 16);
+	return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * ANSI theme shim: maps semantic tokens to truecolor escapes using the pushed
+ * palette, so custom components receive real colors instead of plain text.
+ */
+function makeThemeShim(palette: Record<string, string>) {
+	const fgOf = (token: string): string | null => {
+		const hex = palette[token];
+		const rgb = hex ? hexToRgb(hex) : null;
+		return rgb ? `38;2;${rgb[0]};${rgb[1]};${rgb[2]}` : null;
+	};
+	const bgOf = (token: string): string | null => {
+		const hex = palette[token];
+		const rgb = hex ? hexToRgb(hex) : null;
+		return rgb ? `48;2;${rgb[0]};${rgb[1]};${rgb[2]}` : null;
+	};
 	return {
-		fg: (_c: string, s: string) => id(s),
-		bg: (_c: string, s: string) => id(s),
-		style: (_s: unknown, txt: string) => id(txt),
-		colors: {},
+		fg: (token: string, s: string) => {
+			const c = fgOf(token);
+			return c ? `\x1b[${c}m${s}\x1b[0m` : s;
+		},
+		bg: (token: string, s: string) => {
+			const c = bgOf(token);
+			return c ? `\x1b[${c}m${s}\x1b[0m` : s;
+		},
+		style: (opts: { fg?: string; bg?: string; bold?: boolean }, s: string) => {
+			let out = s;
+			const f = opts.fg ? fgOf(opts.fg) : null;
+			const b = opts.bg ? bgOf(opts.bg) : null;
+			const codes = [f, b, opts.bold ? "1" : null].filter(Boolean);
+			return codes.length ? `\x1b[${codes.join(";")}m${out}\x1b[0m` : out;
+		},
+		colors: palette,
 	};
 }
 
@@ -70,6 +104,7 @@ export class UiAdapter {
 	private statuses = new Map<string, string>();
 	private bridge: UiBridge;
 	private host: HostUI;
+	private palette: Record<string, string> = {};
 
 	constructor(bridge: UiBridge, host: HostUI) {
 		this.bridge = bridge;
@@ -148,11 +183,11 @@ export class UiAdapter {
 				resolve(r);
 			};
 			const tui = { requestRender: () => {} };
-			const theme = makeThemeShim();
+			const theme = makeThemeShim(this.palette);
 			const keybindings = { matches: () => false };
 			const comp = factory(tui, theme, keybindings, finish);
 			this.bridge.send({ t: "custom_open", id, title: "custom" });
-			const width = 80;
+			let width = 80;
 			const push = () => {
 				try {
 					const lines = comp.render(width) ?? [];
@@ -162,7 +197,11 @@ export class UiAdapter {
 				}
 			};
 			unsub = this.bridge.onEvent((ev) => {
-				if (ev.t === "custom_key" && ev.id === id) {
+				if (ev.id !== id) return;
+				if (ev.t === "custom_resize") {
+					width = ev.width;
+					push();
+				} else if (ev.t === "custom_key") {
 					try {
 						comp.handleInput?.(keyToInput(ev.key));
 					} catch {
@@ -175,8 +214,36 @@ export class UiAdapter {
 		});
 	}
 
-	/** Push a semantic theme palette to the frontend. */
+	/** Drive a display-only component factory and push its lines to a region. */
+	private driveRegion(
+		factory: (tui: unknown, theme: unknown, keybindings: unknown) => CustomComponent,
+		send: (lines: string[]) => void,
+	): void {
+		const theme = makeThemeShim(this.palette);
+		const comp = factory({ requestRender: () => {} }, theme, { matches: () => false });
+		const push = () => {
+			try {
+				send(comp.render(80) ?? []);
+			} catch {
+				/* keep last frame */
+			}
+		};
+		push();
+	}
+
+	setHeader(factory: unknown): void {
+		if (!this.active) return this.host.setHeader?.(factory);
+		this.driveRegion(factory as never, (lines) => this.bridge.send({ t: "set_header", lines }));
+	}
+
+	setFooter(factory: unknown): void {
+		if (!this.active) return this.host.setFooter?.(factory);
+		this.driveRegion(factory as never, (lines) => this.bridge.send({ t: "set_footer", lines }));
+	}
+
+	/** Push a semantic theme palette to the frontend and retain it for custom(). */
 	setTheme(colors: Record<string, string>): void {
+		this.palette = { ...this.palette, ...colors };
 		if (this.active) this.bridge.setTheme(colors);
 	}
 

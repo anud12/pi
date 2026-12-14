@@ -49,6 +49,10 @@ pub enum Intent {
     CustomLines { id: String, lines: Vec<String> },
     #[serde(rename = "custom_close")]
     CustomClose { id: String },
+    #[serde(rename = "set_header")]
+    SetHeader { lines: Vec<String> },
+    #[serde(rename = "set_footer")]
+    SetFooter { lines: Vec<String> },
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -72,6 +76,8 @@ pub enum Event {
     EditorSubmit { text: String },
     #[serde(rename = "custom_key")]
     CustomKey { id: String, key: String },
+    #[serde(rename = "custom_resize")]
+    CustomResize { id: String, width: usize },
 }
 
 impl Event {

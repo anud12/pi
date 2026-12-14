@@ -81,6 +81,17 @@ fn main() {
     'outer: loop {
         terminal.draw(|f| app.draw(f)).expect("draw");
 
+        // Notify the custom screen of width changes (open + resize).
+        if let Some(c) = &app.custom {
+            let w = terminal.size().map(|s| s.width as usize).unwrap_or(80);
+            if app.last_custom_width != Some(w) {
+                app.last_custom_width = Some(w);
+                emit(&mut out, &Event::CustomResize { id: c.id.clone(), width: w });
+            }
+        } else {
+            app.last_custom_width = None;
+        }
+
         // drain pending messages
         let mut dirty = false;
         while let Ok(msg) = rx.try_recv() {
@@ -185,6 +196,8 @@ fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
                 app.custom = None;
             }
         }
+        Intent::SetHeader { lines } => app.header_lines = lines,
+        Intent::SetFooter { lines } => app.footer_lines = lines,
     }
     let _ = out;
 }

@@ -39,7 +39,9 @@ export type Intent =
 	| { t: "theme"; colors: Record<string, string> }
 	| { t: "custom_open"; id: string; title: string }
 	| { t: "custom_lines"; id: string; lines: string[] }
-	| { t: "custom_close"; id: string };
+	| { t: "custom_close"; id: string }
+	| { t: "set_header"; lines: string[] }
+	| { t: "set_footer"; lines: string[] };
 
 /** Renderer -> extension events. */
 export type Event =
@@ -47,7 +49,8 @@ export type Event =
 	| { t: "dialog_result"; id: string; value?: string; index?: number; cancelled?: boolean }
 	| { t: "action"; action: "interrupt" | "exit" | "toggle_collapse" }
 	| { t: "editor_submit"; text: string }
-	| { t: "custom_key"; id: string; key: string };
+	| { t: "custom_key"; id: string; key: string }
+	| { t: "custom_resize"; id: string; width: number };
 
 export function encode(msg: Intent | Event): string {
 	return JSON.stringify(msg) + "\n";

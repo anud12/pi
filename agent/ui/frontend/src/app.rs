@@ -34,10 +34,13 @@ pub struct App {
     pub status: String,
     pub status_kind: String,
     pub widgets: Vec<(String, Vec<String>)>,
+    pub header_lines: Vec<String>,
+    pub footer_lines: Vec<String>,
     pub dialog: Option<DialogState>,
     pub theme: HashMap<String, Color>,
     pub editor: String,
     pub custom: Option<CustomState>,
+    pub last_custom_width: Option<usize>,
     pub should_exit: bool,
 }
 
@@ -63,10 +66,13 @@ impl App {
             status: String::new(),
             status_kind: "info".into(),
             widgets: Vec::new(),
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
             dialog: None,
             theme: HashMap::new(),
             editor: String::new(),
             custom: None,
+            last_custom_width: None,
             should_exit: false,
         }
     }
@@ -104,18 +110,23 @@ impl App {
 
     pub fn draw(&mut self, f: &mut Frame) {
         let area = f.area();
+        let header_h = self.header_lines.len() as u16;
+        let footer_h = self.footer_lines.len() as u16;
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
+                Constraint::Length(header_h),
                 Constraint::Min(3),
                 Constraint::Length(if self.status.is_empty() { 0 } else { 1 }),
                 Constraint::Length(self.widget_lines_len() as u16),
                 Constraint::Length(1),
                 Constraint::Length(1),
+                Constraint::Length(footer_h),
             ])
             .split(area);
 
-        self.draw_transcript(f, chunks[0]);
+        self.draw_lines(f, chunks[0], &self.header_lines, Color::Blue);
+        self.draw_transcript(f, chunks[1]);
         if !self.status.is_empty() {
             f.render_widget(
                 Paragraph::new(Line::from(Span::styled(
@@ -123,17 +134,17 @@ impl App {
                     self.status_style(),
                 )))
                 .style(Style::default().bg(Color::DarkGray)),
-                chunks[1],
+                chunks[2],
             );
         }
-        self.draw_widgets(f, chunks[2]);
+        self.draw_widgets(f, chunks[3]);
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 " pi ",
                 Style::default().fg(Color::Black).bg(Color::Cyan),
             )))
             .style(Style::default().bg(Color::DarkGray)),
-            chunks[3],
+            chunks[4],
         );
         // Editor input line.
         f.render_widget(
@@ -141,8 +152,9 @@ impl App {
                 Span::styled("> ", Style::default().fg(Color::Cyan)),
                 Span::raw(self.editor.clone()),
             ])),
-            chunks[4],
+            chunks[5],
         );
+        self.draw_lines(f, chunks[6], &self.footer_lines, Color::DarkGray);
 
         if let Some(c) = &self.custom {
             self.draw_custom(f, area, c);
@@ -165,6 +177,24 @@ impl App {
             .map(|l| Line::from(Span::raw(l.clone())))
             .collect();
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    }
+
+    /// Render a block of plain lines in a region with a given accent color.
+    fn draw_lines(&self, f: &mut Frame, area: Rect, lines: &[String], accent: Color) {
+        if area.height == 0 {
+            return;
+        }
+        let widgets: Vec<Paragraph> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i < area.height as usize)
+            .map(|(_, l)| {
+                Paragraph::new(Line::from(Span::styled(l.clone(), Style::default().fg(accent))))
+            })
+            .collect();
+        for (i, w) in widgets.into_iter().enumerate() {
+            f.render_widget(w, Rect::new(area.x, area.y + i as u16, area.width, 1));
+        }
     }
 
     fn widget_lines_len(&self) -> u16 {
