@@ -57,6 +57,8 @@ pub enum Intent {
     SetEditor { lines: Vec<String> },
     #[serde(rename = "clear_editor")]
     ClearEditor,
+    #[serde(rename = "inject_key")]
+    InjectKey { key: String },
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -217,8 +217,41 @@ fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
             app.editor_lines.clear();
             app.editor_active = false;
         }
+        Intent::InjectKey { key } => {
+            if let Some(k) = key_event_from_name(&key) {
+                handle_key(app, KeyEvent::Key(k), out);
+            }
+        }
     }
     let _ = out;
+}
+
+/// Build a crossterm KeyEvent from a key name (inverse of key_name).
+fn key_event_from_name(name: &str) -> Option<crossterm::event::KeyEvent> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let code = match name {
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageUp" => KeyCode::PageUp,
+        "pageDown" => KeyCode::PageDown,
+        _ => {
+            if let Some(c) = name.strip_prefix("char:") {
+                KeyCode::Char(c.chars().next()?)
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 /// Locate the CURSOR_MARKER (\u{1}) in the editor lines; returns (row, col).

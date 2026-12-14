@@ -43,7 +43,8 @@ export type Intent =
 	| { t: "set_header"; lines: string[] }
 	| { t: "set_footer"; lines: string[] }
 	| { t: "set_editor"; lines: string[] }
-	| { t: "clear_editor" };
+	| { t: "clear_editor" }
+	| { t: "inject_key"; key: string };
 
 /** Renderer -> extension events. */
 export type Event =
