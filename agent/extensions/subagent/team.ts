@@ -186,22 +186,21 @@ const EnqueueParams = Type.Object({
 });
 
 const WAIT_POLL_MS = 500;
-const WAIT_MAX_MS = 120000;
 
-/** Wait for a reply tagged with job_id to land in the given queue. */
-async function waitForReply(queue: AssociateState["queue"], job_id: string): Promise<string | undefined> {
-	const deadline = Date.now() + WAIT_MAX_MS;
-	while (Date.now() < deadline) {
+/** Wait for a reply tagged with job_id to land in the given queue. No timeout: blocks until the reply arrives. */
+async function waitForReply(queue: AssociateState["queue"], job_id: string): Promise<string> {
+	for (;;) {
 		const hit = queue.find((m) => m.job_id === job_id);
 		if (hit) return hit.message;
 		await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
 	}
-	return undefined;
 }
 
 export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConfig | undefined): void {
 	/** Refreshes the sidebar widget; set once per session. */
 	let refresh: (() => void) | undefined;
+	/** Sidebar heartbeat timer; cleared on session_shutdown so a stale ctx is never touched. */
+	let sidebarTimer: ReturnType<typeof setInterval> | undefined;
 	pi.registerTool({
 		name: "enqueue",
 		label: "Enqueue",
@@ -226,7 +225,7 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 			const leadQueue = registry.get(LEAD_KEY)?.queue ?? [];
 			if (params.wait) {
 				const reply = await waitForReply(leadQueue, id);
-				return { content: [{ type: "text", text: reply ?? `job ${id} timed out after ${WAIT_MAX_MS / 1000}s` }] };
+				return { content: [{ type: "text", text: reply }] };
 			}
 			return { content: [{ type: "text", text: `enqueued ${id} -> ${params.name} (queue depth ${st.queue.length})` }] };
 		},
@@ -298,17 +297,33 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 	});
 
 	// sidebar widget: one row per associate with status dot and queue depth
+	pi.on("session_shutdown", () => {
+		if (sidebarTimer) clearInterval(sidebarTimer);
+		sidebarTimer = undefined;
+		refresh = undefined;
+	});
+
 	pi.on("session_start", (_event, ctx) => {
 		const render = (): string[] => {
 			const lead = resolveLeadAgent(getSelectedAgent);
 			ensureRegistered(teamFromAgent(lead), lead?.name ?? "main");
 			return sidebarLines(() => lead);
 		};
-		refresh = () => ctx.ui.setWidget("team-sidebar", render());
+		refresh = () => {
+			try {
+				ctx.ui.setWidget("team-sidebar", render());
+			} catch {
+				// ctx went stale (session replaced/reloaded) before shutdown cleared the timer; drop it
+				if (sidebarTimer) clearInterval(sidebarTimer);
+				sidebarTimer = undefined;
+				refresh = undefined;
+			}
+		};
 		refresh();
-		const timer = setInterval(() => {
+		if (sidebarTimer) clearInterval(sidebarTimer);
+		sidebarTimer = setInterval(() => {
 			healthTick();
-			refresh();
+			refresh?.();
 		}, 5000);
 		ctx.ui.setWidget("team-sidebar", render(), { placement: "belowEditor" });
 	});

@@ -1,0 +1,273 @@
+//! pi-ui: ratatui frontend for the pi UI intent protocol.
+//! Reads NDJSON intents from stdin, renders with ratatui, emits events on stdout.
+
+mod app;
+mod protocol;
+
+use std::io::{BufRead, Write};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+use app::{App, DialogState};
+use crossterm::{
+    event::{self, Event as KeyEvent, KeyCode, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use protocol::{Event, Intent};
+use ratatui::{backend::CrosstermBackend, Terminal};
+
+enum Msg {
+    Intent(Intent),
+    Key(KeyEvent),
+    Tick,
+    Eof,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let demo = args.iter().any(|a| a == "--demo");
+
+    enable_raw_mode().expect("raw mode");
+    let mut stdout = std::io::stdout();
+    execute!(stdout, EnterAlternateScreen, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)).ok();
+    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout())).expect("terminal");
+
+    let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
+
+    // stdin reader thread: NDJSON intents from the extension bridge
+    let tx_in = tx.clone();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if let Ok(intent) = serde_json::from_str::<Intent>(&line) {
+                if tx_in.send(Msg::Intent(intent)).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = tx_in.send(Msg::Eof);
+    });
+
+    // mouse capture + tick driver
+    execute!(stdout, crossterm::event::EnableMouseCapture).ok();
+    let tx2 = tx.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if tx2.send(Msg::Tick).is_err() {
+            break;
+        }
+    });
+
+    let mut app = App::new();
+    if demo {
+        app.status = "demo mode".into();
+        for (i, role) in ["system", "user", "assistant", "tool"].into_iter().enumerate() {
+            app.transcript.push(protocol::TranscriptEntry {
+                id: format!("demo-{i}"),
+                role: role.into(),
+                text: format!("{role} message {i}: the quick brown fox jumps over the lazy dog."),
+                collapsed: false,
+            });
+        }
+        app.widgets.push(("team".into(), vec!["● lead".into(), "▣ rex q2".into()]));
+    }
+
+    // Events go to stderr; stdout is owned by the ratatui renderer.
+    let mut out = std::io::stderr();
+    let _ = out.write_all(&Event::Ready.encode().into_bytes());
+
+    'outer: loop {
+        terminal.draw(|f| app.draw(f)).expect("draw");
+
+        // drain pending messages
+        let mut dirty = false;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                Msg::Tick => dirty = true,
+                Msg::Eof => break 'outer,
+                Msg::Intent(intent) => {
+                    apply_intent(&mut app, intent, &mut out);
+                    dirty = true;
+                }
+                Msg::Key(key) => {
+                    if handle_key(&mut app, key, &mut out) {
+                        break 'outer;
+                    }
+                    dirty = true;
+                }
+            }
+        }
+        if !dirty {
+            // block until next event or tick
+            if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false) {
+                if let Ok(KeyEvent::Key(k)) = event::read() {
+                    if tx.send(Msg::Key(KeyEvent::Key(k))).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    disable_raw_mode().ok();
+    execute!(
+        std::io::stdout(),
+        crossterm::event::DisableMouseCapture,
+        PopKeyboardEnhancementFlags,
+        LeaveAlternateScreen
+    )
+    .ok();
+}
+
+fn emit(out: &mut impl Write, ev: &Event) {
+    let _ = out.write_all(ev.encode().as_bytes());
+    let _ = out.flush();
+}
+
+fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
+    match intent {
+        Intent::Hello { .. } => {}
+        Intent::Append { entry } => app.transcript.push(entry),
+        Intent::Replace { id, text } => {
+            if let Some(e) = app.transcript.iter_mut().find(|e| e.id == id) {
+                e.text = text;
+            }
+        }
+        Intent::Clear => {
+            app.transcript.clear();
+            app.scroll = 0;
+        }
+        Intent::SetStatus { text, kind } => {
+            app.status = text;
+            app.status_kind = kind;
+        }
+        Intent::SetWidget { id, lines } => {
+            match app.widgets.iter_mut().find(|(w, _)| *w == id) {
+                Some((_, l)) => *l = lines,
+                None => app.widgets.push((id, lines)),
+            }
+        }
+        Intent::RemoveWidget { id } => app.widgets.retain(|(w, _)| *w != id),
+        Intent::Dialog { id, kind, title, options, default_value } => {
+            app.dialog = Some(DialogState {
+                id,
+                kind,
+                title,
+                options,
+                selected: 0,
+                input: default_value,
+            });
+        }
+        Intent::CloseDialog { id } => {
+            if app.dialog.as_ref().map(|d| d.id == id) == Some(true) {
+                app.dialog = None;
+            }
+        }
+    }
+    let _ = out;
+}
+
+fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
+    match key {
+        KeyEvent::Key(k) => match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {
+                emit(out, &Event::Action { action: "exit".into() });
+                return true;
+            }
+            KeyCode::Esc => {
+                if let Some(d) = &app.dialog {
+                    let id = d.id.clone();
+                    emit(out, &Event::DialogResult { id, value: None, index: None, cancelled: Some(true) });
+                    app.dialog = None;
+                } else {
+                    emit(out, &Event::Action { action: "interrupt".into() });
+                }
+            }
+            KeyCode::Up => {
+                if let Some(d) = &mut app.dialog {
+                    if d.kind == "select" && !d.options.is_empty() {
+                        d.selected = d.selected.saturating_sub(1);
+                    }
+                } else if app.follow {
+                    app.follow = false;
+                    app.scroll = app.scroll.saturating_sub(1);
+                }
+            }
+            KeyCode::Down => {
+                if let Some(d) = &mut app.dialog {
+                    if d.kind == "select" {
+                        d.selected = (d.selected + 1).min(d.options.len().saturating_sub(1));
+                    }
+                } else {
+                    app.follow = false;
+                    app.scroll = (app.scroll + 1).min(app.transcript.len().saturating_sub(1));
+                }
+            }
+            KeyCode::PageUp => {
+                app.follow = false;
+                app.scroll = app.scroll.saturating_sub(20);
+            }
+            KeyCode::PageDown => {
+                app.follow = false;
+                app.scroll = (app.scroll + 20).min(app.transcript.len().saturating_sub(1));
+            }
+            KeyCode::End => app.follow = true,
+            KeyCode::Enter => {
+                if let Some(d) = app.dialog.take() {
+                    match d.kind.as_str() {
+                        "select" => emit(out, &Event::DialogResult {
+                            id: d.id,
+                            value: d.options.get(d.selected).cloned(),
+                            index: Some(d.selected),
+                            cancelled: None,
+                        }),
+                        "confirm" => emit(out, &Event::DialogResult {
+                            id: d.id, value: Some("y".into()), index: None, cancelled: None,
+                        }),
+                        _ => emit(out, &Event::DialogResult {
+                            id: d.id, value: Some(d.input), index: None, cancelled: None,
+                        }),
+                    }
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(d) = &mut app.dialog {
+                    if d.kind == "input" {
+                        d.input.push(c);
+                    } else if d.kind == "confirm" {
+                        let id = d.id.clone();
+                        let value = if c == 'y' { Some("y".to_string()) } else { Some("n".to_string()) };
+                        emit(out, &Event::DialogResult { id, value, index: None, cancelled: None });
+                        app.dialog = None;
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(d) = &mut app.dialog {
+                    if d.kind == "input" {
+                        d.input.pop();
+                    }
+                }
+            }
+            _ => {}
+        },
+        KeyEvent::Mouse(m) => {
+            use crossterm::event::{MouseEventKind, MouseButton};
+            match m.kind {
+                MouseEventKind::ScrollUp => {
+                    app.follow = false;
+                    app.scroll = app.scroll.saturating_sub(3);
+                }
+                MouseEventKind::ScrollDown => {
+                    app.follow = false;
+                    app.scroll = (app.scroll + 3).min(app.transcript.len().saturating_sub(1));
+                }
+                MouseEventKind::Down(MouseButton::Left) => {}
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    false
+}

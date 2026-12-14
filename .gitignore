@@ -7,6 +7,17 @@
 !/agent/models.json
 !/agent/permissions.json
 !/agent/extensions/
+!/agent/ui/
+
+# Allow UI rewrite source: protocol, bridge, ratatui frontend.
+/agent/ui/**
+!/agent/ui/*.ts
+!/agent/ui/protocol/
+!/agent/ui/protocol/*.ts
+!/agent/ui/frontend/
+!/agent/ui/frontend/Cargo.toml
+!/agent/ui/frontend/src/
+!/agent/ui/frontend/src/*.rs
 
 # Allow source and package metadata in extensions, not runtime data or dependencies.
 /agent/extensions/**/*
