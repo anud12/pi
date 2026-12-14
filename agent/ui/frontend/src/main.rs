@@ -172,11 +172,52 @@ fn apply_intent(app: &mut App, intent: Intent, out: &mut impl Write) {
                 }
             }
         }
+        Intent::CustomOpen { id, title } => {
+            app.custom = Some(crate::app::CustomState { id, title, lines: Vec::new() });
+        }
+        Intent::CustomLines { id, lines } => {
+            if let Some(c) = app.custom.as_mut().filter(|c| c.id == id) {
+                c.lines = lines;
+            }
+        }
+        Intent::CustomClose { id } => {
+            if app.custom.as_ref().map(|c| c.id == id) == Some(true) {
+                app.custom = None;
+            }
+        }
     }
     let _ = out;
 }
 
+fn key_name(code: KeyCode) -> String {
+    match code {
+        KeyCode::Up => "up".into(),
+        KeyCode::Down => "down".into(),
+        KeyCode::Left => "left".into(),
+        KeyCode::Right => "right".into(),
+        KeyCode::Enter => "enter".into(),
+        KeyCode::Esc => "esc".into(),
+        KeyCode::Tab => "tab".into(),
+        KeyCode::Backspace => "backspace".into(),
+        KeyCode::Delete => "delete".into(),
+        KeyCode::Home => "home".into(),
+        KeyCode::End => "end".into(),
+        KeyCode::PageUp => "pageUp".into(),
+        KeyCode::PageDown => "pageDown".into(),
+        KeyCode::Char(c) => format!("char:{c}"),
+        _ => "unknown".into(),
+    }
+}
+
 fn handle_key(app: &mut App, key: KeyEvent, out: &mut impl Write) -> bool {
+    // While a custom screen owns the area, forward every key to it.
+    if let Some(c) = &app.custom {
+        if let KeyEvent::Key(k) = key {
+            let id = c.id.clone();
+            emit(out, &Event::CustomKey { id, key: key_name(k.code) });
+            return false;
+        }
+    }
     match key {
         KeyEvent::Key(k) => match k.code {
             KeyCode::Char('c') if k.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {

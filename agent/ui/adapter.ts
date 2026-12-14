@@ -21,6 +21,45 @@ export interface HostUI {
 	custom<T>(factory: unknown): Promise<T>;
 }
 
+/** Minimal structural view of a pi-tui Component used by custom(). */
+export interface CustomComponent {
+	render(width: number): string[];
+	handleInput?(data: string): void;
+	invalidate?(): void;
+}
+
+/** A theme shim whose helpers return plain (unstyled) strings. */
+function makeThemeShim() {
+	const id = (s: string) => s;
+	return {
+		fg: (_c: string, s: string) => id(s),
+		bg: (_c: string, s: string) => id(s),
+		style: (_s: unknown, txt: string) => id(txt),
+		colors: {},
+	};
+}
+
+/** Map a frontend key name to a terminal input string for handleInput(). */
+function keyToInput(key: string): string {
+	if (key.startsWith("char:")) return key.slice(5);
+	const map: Record<string, string> = {
+		up: "\x1b[A",
+		down: "\x1b[B",
+		right: "\x1b[C",
+		left: "\x1b[D",
+		enter: "\r",
+		esc: "\x1b",
+		tab: "\t",
+		backspace: "\x7f",
+		delete: "\x1b[3~",
+		home: "\x1b[H",
+		end: "\x1b[F",
+		pageUp: "\x1b[5~",
+		pageDown: "\x1b[6~",
+	};
+	return map[key] ?? key;
+}
+
 const KIND_MAP: Record<string, "info" | "warn" | "error"> = {
 	info: "info",
 	warning: "warn",
@@ -90,9 +129,50 @@ export class UiAdapter {
 		this.bridge.setWidget(key, lines);
 	}
 
-	/** custom() needs a component the host renders; delegate to host. */
-	async custom<T>(factory: unknown): Promise<T> {
-		return this.host.custom<T>(factory);
+	/**
+	 * custom(): open a frontend-owned screen and drive the TS component through
+	 * a shim. The component's render() output is pushed as custom_lines and its
+	 * handleInput() receives forwarded keys. Resolves when the component calls done().
+	 */
+	async custom<T>(factory: (tui: unknown, theme: unknown, keybindings: unknown, done: (r: T) => void) => CustomComponent): Promise<T> {
+		if (!this.active) return this.host.custom<T>(factory as never);
+		const id = `c${this.seq++}`;
+		return new Promise<T>((resolve) => {
+			let settled = false;
+			let unsub: () => void = () => {};
+			const finish = (r: T) => {
+				if (settled) return;
+				settled = true;
+				unsub();
+				this.bridge.send({ t: "custom_close", id });
+				resolve(r);
+			};
+			const tui = { requestRender: () => {} };
+			const theme = makeThemeShim();
+			const keybindings = { matches: () => false };
+			const comp = factory(tui, theme, keybindings, finish);
+			this.bridge.send({ t: "custom_open", id, title: "custom" });
+			const width = 80;
+			const push = () => {
+				try {
+					const lines = comp.render(width) ?? [];
+					this.bridge.send({ t: "custom_lines", id, lines });
+				} catch {
+					/* component render failure: keep last frame */
+				}
+			};
+			unsub = this.bridge.onEvent((ev) => {
+				if (ev.t === "custom_key" && ev.id === id) {
+					try {
+						comp.handleInput?.(keyToInput(ev.key));
+					} catch {
+						/* ignore */
+					}
+					push();
+				}
+			});
+			push();
+		});
 	}
 
 	/** Push a semantic theme palette to the frontend. */

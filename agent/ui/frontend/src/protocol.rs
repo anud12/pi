@@ -43,6 +43,12 @@ pub enum Intent {
     CloseDialog { id: String },
     #[serde(rename = "theme")]
     Theme { colors: HashMap<String, String> },
+    #[serde(rename = "custom_open")]
+    CustomOpen { id: String, title: String },
+    #[serde(rename = "custom_lines")]
+    CustomLines { id: String, lines: Vec<String> },
+    #[serde(rename = "custom_close")]
+    CustomClose { id: String },
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -64,6 +70,8 @@ pub enum Event {
     Action { action: String },
     #[serde(rename = "editor_submit")]
     EditorSubmit { text: String },
+    #[serde(rename = "custom_key")]
+    CustomKey { id: String, key: String },
 }
 
 impl Event {

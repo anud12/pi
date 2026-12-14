@@ -36,14 +36,18 @@ export type Intent =
 			default_value?: string;
 	  }
 	| { t: "close_dialog"; id: string }
-	| { t: "theme"; colors: Record<string, string> };
+	| { t: "theme"; colors: Record<string, string> }
+	| { t: "custom_open"; id: string; title: string }
+	| { t: "custom_lines"; id: string; lines: string[] }
+	| { t: "custom_close"; id: string };
 
 /** Renderer -> extension events. */
 export type Event =
 	| { t: "ready" }
 	| { t: "dialog_result"; id: string; value?: string; index?: number; cancelled?: boolean }
 	| { t: "action"; action: "interrupt" | "exit" | "toggle_collapse" }
-	| { t: "editor_submit"; text: string };
+	| { t: "editor_submit"; text: string }
+	| { t: "custom_key"; id: string; key: string };
 
 export function encode(msg: Intent | Event): string {
 	return JSON.stringify(msg) + "\n";

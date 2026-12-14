@@ -21,6 +21,12 @@ pub struct DialogState {
     pub input: String,
 }
 
+pub struct CustomState {
+    pub id: String,
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
 pub struct App {
     pub transcript: Vec<TranscriptEntry>,
     pub scroll: usize,
@@ -31,6 +37,7 @@ pub struct App {
     pub dialog: Option<DialogState>,
     pub theme: HashMap<String, Color>,
     pub editor: String,
+    pub custom: Option<CustomState>,
     pub should_exit: bool,
 }
 
@@ -59,6 +66,7 @@ impl App {
             dialog: None,
             theme: HashMap::new(),
             editor: String::new(),
+            custom: None,
             should_exit: false,
         }
     }
@@ -136,9 +144,27 @@ impl App {
             chunks[4],
         );
 
+        if let Some(c) = &self.custom {
+            self.draw_custom(f, area, c);
+        }
         if self.dialog.is_some() {
             self.draw_dialog(f, area);
         }
+    }
+
+    fn draw_custom(&self, f: &mut Frame, area: Rect, c: &CustomState) {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", c.title))
+            .style(Style::default().bg(Color::DarkGray));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let lines: Vec<Line> = c
+            .lines
+            .iter()
+            .map(|l| Line::from(Span::raw(l.clone())))
+            .collect();
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
     }
 
     fn widget_lines_len(&self) -> u16 {

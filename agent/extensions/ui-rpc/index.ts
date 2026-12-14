@@ -43,9 +43,11 @@ export default function (pi: ExtensionAPI) {
 			error: "#ff5c5c",
 			muted: "#9e9e9e",
 		});
-		// Forward editor submissions back as notifications for now.
+		// Editor submissions from the frontend become real agent turns.
 		adapter.onEvent((ev) => {
-			if (ev.t === "editor_submit") hostCtx?.ui.notify(`editor: ${ev.text}`, "info");
+			if (ev.t === "editor_submit" && ev.text.trim()) {
+				pi.sendUserMessage(ev.text);
+			}
 		});
 		return adapter;
 	}
