@@ -123,13 +123,11 @@ fn main() {
                 }
             }
         }
-        if !dirty {
-            // block until next event or tick
-            if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false) {
-                if let Ok(KeyEvent::Key(k)) = event::read() {
-                    if tx.send(Msg::Key(KeyEvent::Key(k))).is_err() {
-                        break;
-                    }
+        // Always poll for terminal input; the tick thread keeps dirty true.
+        if event::poll(std::time::Duration::from_millis(50)).unwrap_or(false) {
+            if let Ok(ev) = event::read() {
+                if tx.send(Msg::Key(ev)).is_err() {
+                    break;
                 }
             }
         }
