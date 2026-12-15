@@ -34,7 +34,7 @@ Each JSON object is one UTF-8 line. Keys are snake_case in messages; payload tex
 | `commands` | `commands: [{name, description}]` replaces the slash catalog used by native composer completion. |
 | `completions` | `{id, choices: [{label, description, text, cursor}]}`. A choice includes the resulting draft and a UTF-16 cursor offset, not executable code. Accept only if the corresponding request is still current. |
 | `draft` | `text` replaces the native composer's draft. Host edits to a custom editor are performed in Node directly. |
-| `dialog` | `dialog: {id, kind, title, message?, options?, placeholder?, prefill?, deadline_ms?}` with kind `select`, `confirm`, `input`, `editor`, or `info`. `info` is a read-only scrollable view of `message`; closing it returns an empty result or cancellation. The optional wall-clock deadline is for display; host timeout is authoritative. |
+| `dialog` | `dialog: {id, kind, title, message?, options?, placeholder?, prefill?, deadline_ms?}` with kind `select`, `confirm`, `input`, or `editor`. The optional wall-clock deadline is for display; host timeout is authoritative. |
 | `dismiss` | `{id}` removes one dialog without submitting a value. |
 | `surface` | See the surface schema below. Upsert descriptor and frame by `surface.id`. |
 | `remove_surface` | `{id}` unmounts that surface. |
