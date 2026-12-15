@@ -311,7 +311,8 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 		};
 		refresh = () => {
 			try {
-				ctx.ui.setWidget("team-sidebar", render());
+				// Omitted placement defaults to aboveEditor, even for an existing widget.
+				ctx.ui.setWidget("team-sidebar", render(), { placement: "belowEditor" });
 			} catch {
 				// ctx went stale (session replaced/reloaded) before shutdown cleared the timer; drop it
 				if (sidebarTimer) clearInterval(sidebarTimer);
@@ -325,6 +326,5 @@ export function registerTeam(pi: ExtensionAPI, getSelectedAgent: () => AgentConf
 			healthTick();
 			refresh?.();
 		}, 5000);
-		ctx.ui.setWidget("team-sidebar", render(), { placement: "belowEditor" });
 	});
 }
