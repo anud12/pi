@@ -41,6 +41,10 @@ Set `PI_UI_BINARY` to choose the build under test. Compare the same build profil
 - Startup sends the projected transcript in one `reset` frame. The transport caps frames at 8 MiB; chunk/paginate large snapshots with an explicit end-of-snapshot marker before raising the guard. Do not silently drop session entries or assume one frame per session will always fit.
 - Native composer drafts are currently sent in full after edits, and custom editors send full component frames. Benchmark large pastes, active input during tool output, custom editor/overlay repaint, resize, and memory separately. Consider patch messages only when measurements justify the added revision and recovery complexity.
 
+## Known issue: intermittent UI flicker
+
+Workspace sometimes flickers in live use. The trigger and cause are not confirmed; the typing benchmark and headless snapshots don't measure physical terminal paint, and a passing ConPTY smoke test doesn't rule it out. When investigating or porting, record the terminal, build, and action that triggered it. Compare idle frames, fast typing, streaming output, resize, and opening or closing overlays. Check whether a visible flash comes from an intermediate clear, a separate cursor update, or a full repaint rather than assuming it shares the typing-lag root cause.
+
 ## Compatibility quirks that matter when porting
 
 | Area | What to preserve or watch for |
