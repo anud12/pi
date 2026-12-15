@@ -1,6 +1,6 @@
 # Pi terminal UI: reimplementation reference
 
-**Reference implementation:** the stock interactive TypeScript UI in the installed Pi **1.6.0**, not this repository's Rust prototype. This is a behavior and compatibility checklist, not a requirement to duplicate Pi's layout or internal classes. The [source map](#source-map) points to the exact local release for details and behavior not reproduced here.
+**Reference implementation:** the stock interactive TypeScript UI in the installed Pi **1.6.0**, not this repository's Rust frontend. For the implemented workspace, see [Pi Workspace](README.md) and its [parity matrix](docs/PARITY.md). This is a behavior and compatibility checklist, not a requirement to duplicate Pi's layout or internal classes. The [source map](#source-map) points to the exact local release for details and behavior not reproduced here.
 
 ## 1. Screen and terminal behavior
 
@@ -99,11 +99,13 @@ Extensions stay in TypeScript. `ctx.ui` is an `ExtensionUIContext`; `ctx.hasUI` 
 
 ## 5. Choosing a process boundary
 
-There are **three different interfaces** here. Do not treat them as equivalent:
+These interfaces have different purposes. Do not treat them as equivalent:
 
 1. **Stock interactive mode:** the complete behavior above. The Node host runs the session, commands, registrations and components in the same process as its UI.
 2. **Stock `pi --mode rpc`:** JSONL commands and session events with `extension_ui_request`/`extension_ui_response` on the same connection. It supports select/confirm/input/editor (correlate by `id`), notifications, keyed statuses, text-only widgets with placement, title and draft set. It does *not* expose stock TUI component factories, raw-input interception, editor readback/replacement, custom autocomplete or theme switching. `custom()` returns `undefined`; TUI-only methods can be no-ops. It exposes session/model/prompt operations and a discoverable command catalog, not all interactive command handlers or screens. Read `docs/rpc-commands.md` and `docs/rpc-extension-ui.md` before using it as a backend.
-3. **This repo's `agent/ui` prototype:** separate intent/event JSONL protocol; Rust draws transcript, basic editor/dialogs, header/footer/widget/status lines and custom line blocks; adapter translates only some calls. It is opt-in, not the stock launch path. The current adapter has a single-line substitute for `editor()`, flattens widgets/status, conflates notification and status rendering, and does not implement dialog timeout/cancellation. Factories receive stubs (no real `requestRender` or keybindings); header/footer/editor use fixed widths, and custom input forwarding loses information. It is not a parity baseline. The headless check reported in commit `1154728` exercised the renderer protocol with injected keys; it did not verify physical keyboard input or a stock Pi session end to end.
+3. **Legacy `agent/ui` prototype (`adapter.ts` / `bridge.ts`):** separate intent/event JSONL protocol; Rust draws transcript, basic editor/dialogs, header/footer/widget/status lines and custom line blocks; adapter translates only some calls. It is opt-in, not the stock launch path. The current adapter has a single-line substitute for `editor()`, flattens widgets/status, conflates notification and status rendering, and does not implement dialog timeout/cancellation. Factories receive stubs (no real `requestRender` or keybindings); header/footer/editor use fixed widths, and custom input forwarding loses information. It is not a parity baseline. The headless check reported in commit `1154728` exercised the renderer protocol with injected keys; it did not verify physical keyboard input or a stock Pi session end to end.
+
+4. **Pi Workspace (`workspace.ts`):** the managed Pi host binds a structured `ctx.ui` implementation and sends session state, dialogs, and styled component surfaces to the Ratatui frontend. See the [workspace protocol](docs/ARCHITECTURE.md). It does not use either stock RPC or the legacy adapter.
 
 ### Recommended split for a rewrite
 
