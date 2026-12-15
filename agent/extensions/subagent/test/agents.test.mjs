@@ -3,8 +3,9 @@ import { mkdtemp, mkdir, writeFile, rm, symlink, readFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createJiti } from "jiti";
+import { parse as parseYaml } from "yaml";
 import { test } from "node:test";
 import { discoverAgents, embeddedAgents } from "../agents.ts";
 
@@ -25,8 +26,9 @@ test("every agent file is discovered by its declared name", () => {
   const load = createJiti(import.meta.url, { interopDefault: false });
   const discovered = embeddedAgents();
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
-    const declaration = load(path.join(dir, entry.name)).default;
+    if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
+    const file = path.join(dir, entry.name);
+    const declaration = /\.(?:yaml|yml)$/.test(entry.name) ? parseYaml(readFileSync(file, "utf8")) : load(file).default;
     assert.ok(discovered.some((agent) => agent.name === declaration.name), entry.name);
   }
 });
@@ -62,9 +64,10 @@ for (const [dispatcherName, workerNames] of [
         assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === `C:/Users/acriha/.config/opencode/coordinator_notes${suffix}` && rule.action === "allow"));
       }
     }
-    for (const agent of workerNames) {
-      assert.ok(dispatcher.permissions.some((rule) => rule.kind === "subagent" && rule.agent === agent && rule.action === "allow" && rule.maxConcurrent === 1));
+    for (const option of ["inspector", "executor", "writer"]) {
+      assert.ok(dispatcher.permissions.some((rule) => rule.kind === "subagent" && rule.agent === `{{${option}}}` && rule.action === "allow" && rule.maxConcurrent === 1), option);
     }
+    assert.ok(workerNames.every((agent) => (dispatcher.configOptions ?? []).some((option) => option.choices.includes(agent))));
   });
 }
 

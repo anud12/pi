@@ -8,21 +8,13 @@ import { test, after } from "node:test";
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(path.join(tmpdir(), "subagent-dispatch-exec-"));
 after(() => rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true }));
 
-const { embeddedAgents } = await import("../agents.ts");
-const { loadAgentConfig, saveAgentConfig, validateConfigValue } = await import("../agent-config.ts");
+const { embeddedAgents, effectivePermissions } = await import("../agents.ts");
+const { loadAgentConfig, saveAgentConfig } = await import("../agent-config.ts");
 
 const dispatch = embeddedAgents().find((agent) => agent.name === "project-dispatch");
 
 function subagentRules(agent) {
-  const values = loadAgentConfig(agent.name);
-  const options = agent.configOptions ?? [];
-  const getConfig = (id) => {
-    const option = options.find((candidate) => candidate.id === id);
-    if (!option) return undefined;
-    return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
-  };
-  const rules = agent.getPermissions ? agent.getPermissions(getConfig) : agent.permissions ?? [];
-  return rules.filter((rule) => rule.kind === "subagent");
+  return effectivePermissions(agent).filter((rule) => rule.kind === "subagent");
 }
 
 test("project-dispatch exposes a configurable executing agent", () => {

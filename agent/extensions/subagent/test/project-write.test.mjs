@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { embeddedAgents } from "../agents.ts";
+import { embeddedAgents, effectivePermissions } from "../agents.ts";
 
 const agents = embeddedAgents();
 const writer = agents.find((agent) => agent.name === "project-write");
@@ -29,7 +29,10 @@ test("dispatcher configures writer delegation independently of other workers", (
     [{ executor: "project-inspect", inspector: "blank_qwen", writer: "project-execute" }, ["blank_qwen", "project-inspect", "project-execute"]],
     [{ writer: "blank_qwen" }, ["project-inspect", "project-execute", "blank_qwen"]],
   ]) {
-    const rules = dispatch.getPermissions((id) => config[id]).filter((rule) => rule.kind === "subagent");
+    const rules = effectivePermissions(dispatch, (id) => {
+    const option = (dispatch.configOptions ?? []).find((candidate) => candidate.id === id);
+    return config[id] ?? option?.defaultValue;
+  }).filter((rule) => rule.kind === "subagent");
     assert.deepEqual(rules.map((rule) => rule.agent), expected);
     assert.ok(rules.every((rule) => rule.action === "allow" && rule.maxConcurrent === 1));
   }

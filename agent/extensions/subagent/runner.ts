@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents } from "./agents.ts";
+import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions } from "./agents.ts";
 import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 import { resolveAgentName } from "./slots.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
@@ -112,21 +112,9 @@ export async function resolveAgent(defaultCwd: string, scope: AgentScope, name: 
 	};
 }
 
-/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
-	if (!agent.getPermissions) return agent.permissions ?? [];
-	const values = loadAgentConfig(agent.name);
-	const options = agent.configOptions ?? [];
-	const getConfig = (id: string) => {
-		const option = options.find((candidate) => candidate.id === id);
-		if (!option) return undefined;
-		return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
-	};
-	try {
-		return agent.getPermissions(getConfig) ?? [];
-	} catch {
-		return agent.permissions ?? [];
-	}
+	return effectivePermissions(agent);
 }
 
 function createUnstartedResult(

@@ -4,25 +4,12 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, embeddedAgents } from "./agents.ts";
+import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { loadSlotBindings, slotsFromAgents } from "./slots.ts";
-import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 
-/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
-	if (!agent.getPermissions) return agent.permissions ?? [];
-	const values = loadAgentConfig(agent.name);
-	const options = agent.configOptions ?? [];
-	const getConfig = (id: string) => {
-		const option = options.find((candidate) => candidate.id === id);
-		if (!option) return undefined;
-		return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
-	};
-	try {
-		return agent.getPermissions(getConfig) ?? [];
-	} catch {
-		return agent.permissions ?? [];
-	}
+	return effectivePermissions(agent);
 }
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";

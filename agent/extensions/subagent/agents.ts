@@ -56,11 +56,13 @@ export interface AgentDeclaration {
 }
 
 import { createJiti } from "jiti";
+import { parse as parseYaml } from "yaml";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAliasResolver } from "./jiti-resolver.mjs";
 import * as localApi from "./local-api.ts";
+import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 
 export type AgentScope = "user" | "project" | "both";
 export interface AgentConfig extends AgentDeclaration {
@@ -75,6 +77,66 @@ export interface AgentDiscoveryResult {
  errors: string[];
 }
 
+/** Matches {{optionId}} placeholders in permission rule string fields. */
+const PERMISSION_PLACEHOLDER = /\{\{([\w.-]+)\}\}/g;
+const PLACEHOLDER_FIELDS = ["agent", "path", "command", "tool"] as const;
+
+/** Reject permission rules whose {{option}} placeholders name undeclared config options. */
+export function validatePermissionPlaceholders(decl: AgentDeclaration): string | null {
+ const ids = new Set((decl.configOptions ?? []).map((option) => option.id));
+ for (const [i, rule] of (decl.permissions ?? []).entries()) {
+  for (const key of PLACEHOLDER_FIELDS) {
+   const value = (rule as Record<string, unknown>)[key];
+   if (typeof value !== "string") continue;
+   for (const match of value.matchAll(PERMISSION_PLACEHOLDER)) {
+    if (!ids.has(match[1])) return `permissions[${i}].${key} references unknown config option {{${match[1]}}}`;
+   }
+  }
+ }
+ return null;
+}
+
+/** Default config reader: saved values, falling back to each option's declared default. */
+function defaultConfigReader(agent: AgentConfig): AgentConfigReader {
+ const values = loadAgentConfig(agent.name);
+ const options = agent.configOptions ?? [];
+ return (id: string) => {
+  const option = options.find((candidate) => candidate.id === id);
+  if (!option) return undefined;
+  return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
+ };
+}
+
+/**
+ * Effective rules for an agent: config-resolved via getPermissions when it
+ * declares one, otherwise with {{option}} placeholders in rule fields
+ * substituted from the agent's configuration.
+ */
+export function effectivePermissions(agent: AgentConfig, getConfig?: AgentConfigReader): AgentPermission[] {
+ const resolve = getConfig ?? defaultConfigReader(agent);
+ if (agent.getPermissions) {
+  try {
+   return agent.getPermissions(resolve) ?? [];
+  } catch {
+   return agent.permissions ?? [];
+  }
+ }
+ const rules = agent.permissions ?? [];
+ return rules.map((rule) => {
+  const out: Record<string, unknown> = { ...rule };
+  for (const key of PLACEHOLDER_FIELDS) {
+   const value = out[key];
+   if (typeof value === "string" && value.includes("{{")) {
+    out[key] = value.replace(PERMISSION_PLACEHOLDER, (match, id: string) => {
+     const resolved = resolve(id);
+     return typeof resolved === "string" && resolved.trim() ? resolved.trim() : match;
+    });
+   }
+  }
+  return out as unknown as AgentPermission;
+ });
+}
+
 // Load trusted user-installed agent files once at extension startup. Jiti also
 // handles TypeScript when Pi runs on Node versions without native TS support.
 const moduleUrl = typeof __filename === "string" ? pathToFileURL(__filename).href : import.meta.url;
@@ -83,17 +145,21 @@ const agentLoader = createJiti(moduleUrl, { interopDefault: false });
 const embedded: AgentConfig[] = [];
 const embeddedNames = new Set<string>();
 for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
- if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
+ if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
  const file = path.join(agentsDir, entry.name);
  let agent: AgentDeclaration;
  try {
-  agent = unwrapModuleDefault(agentLoader(file));
+  agent = /\.(?:yaml|yml)$/.test(entry.name)
+   ? parseYaml(fs.readFileSync(file, "utf8")) as AgentDeclaration
+   : unwrapModuleDefault(agentLoader(file));
  } catch (error) {
   throw new Error(`Failed to load agent file ${file}: ${error instanceof Error ? error.message : String(error)}`);
  }
  if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
   throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
  }
+ const placeholderError = validatePermissionPlaceholders(agent);
+ if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
  if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
  embeddedNames.add(agent.name);
  embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
@@ -231,9 +297,11 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
    }
    for (const key of selectors) if (key in rule && (typeof rule[key] !== "string" || !(rule[key] as string).trim())) return fail(`permissions[${i}].${key} must be a non-empty string`);
-   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !/^\w[\w.-]*$/.test(rule.agent) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent and a positive integer on an allow rule`);
+   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent) || /^\{\{[\w.-]+\}\}$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent (or {{option}} placeholder) and a positive integer on an allow rule`);
   }
  }
+ const placeholderError = validatePermissionPlaceholders(decl as unknown as AgentDeclaration);
+ if (placeholderError) return fail(placeholderError);
  return decl as unknown as AgentDeclaration;
 }
 

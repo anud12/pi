@@ -1,24 +1,11 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { embeddedAgents, type AgentConfig, type AgentPermission } from "./agents.ts";
-import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
+import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
 
-/** Effective rules for an agent: config-resolved via getPermissions when it declares one. */
+/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
-  if (!agent.getPermissions) return agent.permissions ?? [];
-  const values = loadAgentConfig(agent.name);
-  const options = agent.configOptions ?? [];
-  const getConfig = (id: string) => {
-    const option = options.find((candidate) => candidate.id === id);
-    if (!option) return undefined;
-    return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
-  };
-  try {
-    return agent.getPermissions(getConfig) ?? [];
-  } catch {
-    return agent.permissions ?? [];
-  }
+  return effectivePermissions(agent);
 }
 
 interface Rule extends AgentPermission {
