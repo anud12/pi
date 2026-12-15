@@ -23,6 +23,7 @@ const modules: PiModules = {
 	keys: await import(agent("core/keybindings.js")),
 	footer: await import(agent("core/footer-data-provider.js")),
 	clipboard: await import(agent("utils/clipboard.js")),
+	sessionCwd: await import(agent("core/session-cwd.js")),
 };
 
 test("component frames preserve styles and column cursors, without terminal control", () => {
@@ -38,6 +39,10 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 	const cwd = await mkdtemp(join(tmpdir(), "pi-workspace-"));
 	const agentDir = join(cwd, "agent");
 	const api = modules.api;
+	const sessionDir = join(cwd, "session-store");
+	const saved = api.SessionManager.create(cwd, sessionDir);
+	saved.appendMessage({ role: "user", content: [{ type: "text", text: "SAVED_SESSION_TRANSCRIPT" }], timestamp: Date.now() });
+	saved.appendSessionInfo("Workspace Saved Fixture");
 	const runtime = await api.createAgentSessionRuntime(async ({ cwd, sessionManager, sessionStartEvent }) => {
 		const services = await api.createAgentSessionServices({ cwd, agentDir, settingsManager: api.SettingsManager.inMemory(), resourceLoaderOptions: {
 			additionalExtensionPaths: [example("timed-confirm"), example("overlay-test"), example("snake"), resolve(here, "../extensions/history-branch.ts"), resolve(here, "../extensions/system-prompt-view.ts")],
@@ -46,7 +51,7 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 			} }],
 		} });
 		return { ...await api.createAgentSessionFromServices({ services, sessionManager, sessionStartEvent }), services, diagnostics: services.diagnostics };
-	}, { cwd, agentDir, sessionManager: api.SessionManager.inMemory(cwd) });
+	}, { cwd, agentDir, sessionManager: api.SessionManager.create(cwd, sessionDir) });
 	modules.theme.initTheme("dark", false);
 	const link = await connectWorkspace(exe, true);
 	const events: Wire[] = [];
@@ -73,13 +78,16 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 		await Promise.race([hostDone.then(() => { throw new Error("host exited unexpectedly"); }), (async () => {
 			await take((frame) => frame.focused === "editor");
 			command("timed-select");
-			await take(visible("Pick an option"));
+			const nativeDialog = await take(visible("Pick an option"));
+			assert(!visible("Driven by ctx.ui.custom()")(nativeDialog));
 			key("down"); key("enter");
 			await take(visible("Selected: Option B"));
 
 			command("overlay-test");
 			const float = await take((frame) => visible("Overlay Test")(frame) && visible("Transcript")(frame) && typeof frame.active === "string");
 			assert.match(String(float.active), /^custom-/);
+			assert(visible("Extension UI")(float));
+			assert(visible("Driven by ctx.ui.custom()")(float));
 			type("rust");
 			await take(visible("Search: rust"));
 			key("enter");
@@ -87,6 +95,8 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 
 			command("snake");
 			const first = await take((frame) => visible("██")(frame) && typeof frame.active === "string");
+			assert(visible("Extension UI")(first));
+			assert(visible("Driven by ctx.ui.custom()")(first));
 			const initial = (first.lines as string[]).join("\n");
 			await take((frame) => typeof frame.active === "string" && visible("██")(frame) && (frame.lines as string[]).join("\n") !== initial);
 			key("escape");
@@ -96,6 +106,17 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 			await take(visible("ENTRY_RENDERER_OUTPUT"));
 			await runtime.session.sendCustomMessage({ customType: "test", display: true, content: "REAL_SESSION_TRANSCRIPT" });
 			await take(visible("REAL_SESSION_TRANSCRIPT"));
+
+			command("resume");
+			const picker = await take((frame) => visible("Resume Session (Current Folder)")(frame) && visible("Workspace Saved Fixture")(frame));
+			assert.match(String(picker.active), /^picker-/);
+			assert(!visible("Driven by ctx.ui.custom()")(picker));
+			key("tab");
+			await take(visible("Resume Session (All)"));
+			type("Workspace Saved Fixture");
+			key("enter");
+			await take((frame) => frame.active === null && visible("SAVED_SESSION_TRANSCRIPT")(frame));
+			assert.equal(runtime.session.sessionFile, saved.getSessionFile());
 			command("quit");
 		})()]);
 		await hostDone;

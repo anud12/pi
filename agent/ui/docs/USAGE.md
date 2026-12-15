@@ -31,7 +31,7 @@ Type a prompt and press Enter. Pi runs the regular prompt pipeline, including in
 | Command | Workspace behavior |
 |---|---|
 | `/model [provider/model]`, `/thinking [level]` | Direct match or native selector; no model credentials are collected by Rust. |
-| `/new`, `/resume`, `/name [name]`, `/session` | Start, resume from the working directory, name, or show current session path/context. Resume is a list, not the stock searchable management screen. |
+| `/new`, `/resume`, `/name [name]`, `/session` | Start, resume, name, or show current session path/context. `/resume` opens Pi's stock searchable session picker inside the workspace. `Tab` toggles Current Folder / All; it uses the same session directories, filters, sorting, and rename/delete actions as stock Pi. |
 | `/fork`, `/clone`, `/tree` | Fork from an earlier prompt, fork at current position, or navigate to an entry. Tree navigation is flattened and does not offer branch summarization UI. |
 | `/compact [instructions]` | Compact using the Pi session, with progress/status sent to the workspace. |
 | `/copy`, `/export [path]` | Use Pi's clipboard implementation for the last assistant text; export HTML via Pi. |

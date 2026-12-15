@@ -208,11 +208,17 @@ export class Components {
 		catch (error) { this.remove(id); this.report(error); }
 	}
 	custom<T>(make: (tui: ReturnType<Components["tui"]>, done: (value: T) => void) => Component | Promise<Component>, options: CustomOptions = {}) {
-		const id = `custom-${++this.sequence}`;
+		return this.interact("custom", options.blocked?.message ?? "Extension", make, options);
+	}
+	picker<T>(title: string, make: (tui: ReturnType<Components["tui"]>, done: (value?: T) => void) => Component) {
+		return this.interact<T>("picker", title, make, { overlay: true, overlayOptions: { width: "95%", maxHeight: "100%" } });
+	}
+	private interact<T>(slot: "custom" | "picker", title: string, make: (tui: ReturnType<Components["tui"]>, done: (value?: T) => void) => Component | Promise<Component>, options: CustomOptions) {
+		const id = `${slot}-${++this.sequence}`;
 		return new Promise<T | undefined>((resolve, reject) => {
 			let settled = false;
 			const done = (result?: T) => { if (!settled) { settled = true; this.remove(id); resolve(result); } };
-			const mount: Mounted = { id, slot: "custom", title: options.blocked?.message ?? "Extension", options, hidden: false, finish: done };
+			const mount: Mounted = { id, slot, title, options, hidden: false, finish: done };
 			this.mounts.set(id, mount);
 			void Promise.resolve().then(() => !settled ? make(this.tui(id), done) : undefined).then((component) => {
 				if (settled) { component?.dispose?.(); return; }

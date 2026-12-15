@@ -45,7 +45,7 @@ The transcript occupies the main pane. `F2` shows or hides the session pane; nar
 | Toggle session pane | `F2` |
 | Exit | `/quit`, or `Ctrl+D` on an empty native composer |
 
-The native composer supports bracketed text paste and basic Unicode-aware editing. An extension that installs an editor can change its editing keys and behavior. The [user guide](docs/USAGE.md) details commands, persistence, platform considerations, and getting unstuck.
+Use `/resume` to open the same searchable session picker as stock Pi. The native composer supports bracketed text paste and basic Unicode-aware editing. An extension that installs an editor can change its editing keys and behavior. The [user guide](docs/USAGE.md) details commands, persistence, platform considerations, and getting unstuck.
 
 ## Verify the extension path
 

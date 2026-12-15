@@ -35,6 +35,7 @@ InteractiveMode.prototype.run = async function () {
 		keys: await import(agent("core/keybindings.js")),
 		footer: await import(agent("core/footer-data-provider.js")),
 		clipboard: await import(agent("utils/clipboard.js")),
+		sessionCwd: await import(agent("core/session-cwd.js")),
 	};
 	let link: Awaited<ReturnType<typeof connectWorkspace>> | undefined;
 	try {

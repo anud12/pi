@@ -10,6 +10,7 @@ export interface PiModules {
 	keys: typeof import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js");
 	footer: typeof import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/core/footer-data-provider.js");
 	clipboard: typeof import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/utils/clipboard.js");
+	sessionCwd: typeof import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/core/session-cwd.js");
 }
 type Runtime = InstanceType<PiModules["api"]["AgentSessionRuntime"]>;
 type Session = Runtime["session"];
@@ -336,7 +337,7 @@ export class WorkspaceHost {
 				newSession: (options) => this.runtime.newSession(options),
 				fork: async (id, opts) => ({ cancelled: (await this.runtime.fork(id, opts)).cancelled }),
 				navigateTree: async (id, options) => { const result = await session.navigateTree(id, options); this.snapshot(); return result; },
-				switchSession: (path, options) => this.runtime.switchSession(path, options),
+				switchSession: (path, options) => this.resumeSession(path, options),
 				reload: async () => { await this.reload(); },
 			},
 			onError: (error) => this.warn(`${error.extensionPath}: ${error.error}`), shutdownHandler: () => this.stop(),
@@ -385,17 +386,65 @@ export class WorkspaceHost {
 			} else await this.session.prompt(text, { streamingBehavior: followUp ? "followUp" : "steer" });
 		} catch (error) { this.warn(error); }
 	}
+	private pickSession() {
+		const { SessionManager, SessionSelectorComponent } = this.modules.api;
+		const manager = this.session.sessionManager;
+		return this.components.picker<string>("Sessions", (tui, done) => {
+			const lifetime = new AbortController();
+			const untilClose = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+			const selector = new SessionSelectorComponent(
+				(progress, signal) => SessionManager.list(manager.getCwd(), manager.getSessionDir(), progress, untilClose(signal)),
+				(progress, signal) => manager.usesDefaultSessionDir()
+					? SessionManager.listAll(progress, untilClose(signal))
+					: SessionManager.listAll(manager.getSessionDir(), progress, untilClose(signal)),
+				(path) => done(path),
+				() => done(),
+				() => { done(); this.stop(); },
+				tui.requestRender,
+				{
+					keybindings: this.keybindings,
+					showRenameHint: true,
+					renameSession: async (path, name) => {
+						const next = name?.trim();
+						if (next) this.modules.api.SessionManager.open(path).appendSessionInfo(next);
+					},
+				},
+				manager.getSessionFile(),
+			);
+			return Object.assign(selector, { dispose: () => lifetime.abort() });
+		});
+	}
+	private async resumeSession(path: string, options?: Parameters<Runtime["switchSession"]>[1]) {
+		const projectTrustContextFactory = (cwd: string) => {
+			const { select, confirm, input, notify } = this.ui;
+			return { cwd, mode: "tui" as const, hasUI: true, ui: { select, confirm, input, notify } };
+		};
+		const switchOptions = { ...options, projectTrustContextFactory };
+		const { MissingSessionCwdError, formatMissingSessionCwdPrompt, getMissingSessionCwdOptions } = this.modules.sessionCwd;
+		try {
+			return await this.runtime.switchSession(path, switchOptions);
+		} catch (error) {
+			if (!(error instanceof MissingSessionCwdError)) throw error;
+			const choices = getMissingSessionCwdOptions(error.issue);
+			const label = await this.ui.select(formatMissingSessionCwdPrompt(error.issue), choices.map((choice) => choice.label));
+			const choice = choices.find((item) => item.label === label)?.value;
+			if (choice === "continue") return this.runtime.switchSession(path, { ...switchOptions, cwdOverride: error.issue.fallbackCwd });
+			if (choice === "fork") {
+				const fork = this.modules.api.SessionManager.forkFrom(path, error.issue.fallbackCwd, this.session.sessionManager.getSessionDir());
+				const forkPath = fork.getSessionFile();
+				if (forkPath) return this.runtime.switchSession(forkPath, switchOptions);
+			}
+			return { cancelled: true };
+		}
+	}
 	private async command(name: string, args: string) {
 		const session = this.session;
 		switch (name) {
 			case "quit": this.stop(); break;
 			case "new": await this.runtime.newSession(); break;
 			case "resume": {
-				const sessions = await this.modules.api.SessionManager.list(session.sessionManager.getCwd(), session.sessionManager.getSessionDir());
-				const choices = sessions.map((s, i) => `${i+1}. ${s.name || s.firstMessage || s.path}`);
-				const answer = await this.ui.select("Resume session", choices);
-				const target = sessions[choices.indexOf(answer ?? "")];
-				if (target) await this.runtime.switchSession(target.path);
+				const path = await this.pickSession();
+				if (path && !(await this.resumeSession(path)).cancelled) this.warn("Resumed session");
 				break;
 			}
 			case "model": {

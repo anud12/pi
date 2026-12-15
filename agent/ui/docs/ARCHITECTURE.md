@@ -65,7 +65,7 @@ A mount and its frame travel together. Example:
 {"type":"surface","surface":{"id":"custom-2","slot":"custom","title":"Extension","float":true,"hidden":false,"passive":false,"width":34,"anchor":"center","rows":[[{"text":"Pick a target","fg":"#7ec8ff","bold":true}]],"cursor":[0,14]}}
 ```
 
-- Slots: `custom` (inline or float), `editor`, `header`, `footer`, `above`, `below`, or `entry` (embedded in transcript, associated using ID `entry:<entry id>`).
+- Slots: `custom` (inline or float, visibly labeled), `picker` (built-in focused float, used by the stock session picker), `editor`, `header`, `footer`, `above`, `below`, or `entry` (embedded in transcript, associated using ID `entry:<entry id>`).
 - `rows` is an array of rows of spans. A span has `text` plus optional `fg`, `bg` (`#rrggbb` or palette index string), `bold`, `italic`, `underline`, `reverse`. Rust never passes a span's control bytes through to the terminal. The optional `cursor: [row,col]` is relative to the interior in terminal cells.
 - Floating placement supports `width`, `height`, `anchor`, `x`, `y`, `offset_x`, `offset_y`, hidden/passive state. Host resolves percentages and responsive predicates from current terminal dimensions. Ratatui clamps the window to the available region. `bounds` comes back after layout; if geometry changes, the host invalidates and renders again at that content width. Avoid resetting a size on every response if it did not change.
 - Lifecycle: create the mounted component → publish frame → measure/focus → render on request or input → `done()`/unmount/dispose → restore focus. The renderer is free to show the same surface differently in a different layout. A GUI can choose a monospace surface, not a byte-for-byte terminal emulator.

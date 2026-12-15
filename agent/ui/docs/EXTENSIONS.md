@@ -55,7 +55,7 @@ const answer = await ctx.ui.custom<string | undefined>((tui, theme, _keys, done)
 }, { overlay: true, overlayOptions: { width: "60%", anchor: "center" } });
 ```
 
-Omit `overlay: true` to take the inline composer slot. Multiple native dialogs and capturing floats use a focus stack. `onHandle` supports temporary hiding, focus changes and measured bounds. Use the `done` callback to finish `custom()`; the promise is tied to the component's lifetime. Do not treat overlay visibility as completion. Host shutdown or session replacement dismisses outstanding interactions and disposes mounted extensions.
+Omit `overlay: true` to take the inline composer slot. Both placements mark the Rust-owned frame with **Extension UI** and the note **Driven by ctx.ui.custom()** (shortened in narrow windows). The marker does not change the component's content or colors, and native dialogs do not show it. Multiple native dialogs and capturing floats use a focus stack. `onHandle` supports temporary hiding, focus changes and measured bounds. Use the `done` callback to finish `custom()`; the promise is tied to the component's lifetime. Do not treat overlay visibility as completion. Host shutdown or session replacement dismisses outstanding interactions and disposes mounted extensions.
 
 ### Rendering rules
 

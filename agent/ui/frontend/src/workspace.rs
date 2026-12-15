@@ -144,6 +144,23 @@ fn bordered(title: impl Into<String>) -> Block<'static> {
     Block::default().borders(Borders::ALL).title(title.into())
 }
 
+fn surface_block(surface: &Surface, area: Rect) -> Block<'static> {
+    if surface.slot != "custom" {
+        return bordered(format!(" {} ", line(&surface.title)));
+    }
+    let title = match line(&surface.title).as_str() {
+        "" | "Extension" => " Extension UI ".into(),
+        title => format!(" Extension UI · {title} "),
+    };
+    let note = " Driven by ctx.ui.custom() ";
+    let note = if area.width as usize >= note.len() + 2 {
+        note
+    } else {
+        " custom() "
+    };
+    bordered(title).title_bottom(Line::styled(note, Style::default().fg(Color::Gray)))
+}
+
 #[derive(Default, Debug)]
 struct Editor {
     text: String,
@@ -241,7 +258,7 @@ impl App {
         if let Some(old) = self.surfaces.iter_mut().find(|old| old.id == surface.id) {
             *old = surface;
         } else {
-            if surface.slot == "custom" && !surface.passive {
+            if matches!(surface.slot.as_str(), "custom" | "picker") && !surface.passive {
                 self.focus.push(surface.id.clone());
             }
             self.surfaces.push(surface);
@@ -621,11 +638,10 @@ fn draw(f: &mut Frame, app: &App) -> BTreeMap<String, Rect> {
         ),
         parts[3],
     );
-    let block = bordered(if compose.is_some_and(|s| s.slot == "custom") {
-        " Extension "
-    } else {
-        " Prompt "
-    });
+    let block = match compose {
+        Some(surface) if surface.slot == "custom" => surface_block(surface, parts[4]),
+        _ => bordered(" Prompt "),
+    };
     let inner = block.inner(parts[4]);
     f.render_widget(block, parts[4]);
     if let Some(s) = compose {
@@ -671,7 +687,7 @@ fn draw(f: &mut Frame, app: &App) -> BTreeMap<String, Rect> {
 }
 fn draw_float(f: &mut Frame, s: &Surface, area: Rect, active: bool) -> Rect {
     let bounds = float_rect(s, area);
-    let block = bordered(format!(" {} ", line(&s.title)));
+    let block = surface_block(s, bounds);
     let inner = block.inner(bounds);
     f.render_widget(Clear, bounds);
     f.render_widget(block, bounds);

@@ -10,7 +10,7 @@ This matrix describes the new workspace path, not the legacy intent demo. “Imp
 | Commands and submission | Partial | Host routes the documented implemented subset, extension commands/arguments, templates and skills. Full stock settings/login/trust/import/share/debug command workflows still pending. |
 | Streaming and queues | Partial | Incremental message/tool upserts, basic work and queue status, steer/follow-up, and restoring queued text on interrupt. Headless regression suite uses no live model provider; provider-specific streaming/compaction/retry combinations need end-to-end coverage. |
 | Transcript | Partial | Markdown projection, wrap/scroll/follow, custom display hooks, and tool truncation. Full tool renderers and diffs, collapsible thinking, transcript search/selection/link hit-testing, prompt jumps, and inline images/Mermaid are not at parity. |
-| Session screens | Partial | New, resume, rename, compact, fork, clone, flat branching, copy/export HTML. Uses list dialogs, not full stock session/branch picker or JSONL import/export management. |
+| Session screens | Partial | New, resume, rename, compact, fork, clone, flat branching, copy/export HTML. Resume reuses the stock session picker and stores; the stock branch picker and JSONL import/export management are still pending. |
 | Dialogs | Implemented common contract | Select/confirm/text/multiline, nesting, cancel/absent value distinction, abort and timeout (including countdown). Exact stock selector mechanics and terminal blocked-status reporting are not mirrored. |
 | Header/footer, widgets, title, statuses, notices | Implemented common contract | Keyed status and widget placements, component factories, title, a single notices line. Host supports theme changes for component styles; Rust native chrome isn't themed like stock Pi, and notification history is pending. |
 | `custom()` / component rendering | Partial | Inline/floating modes, styled spans, configurable position and bounds, focus/handle, async repaint and disposal. Missing full `TUI`/`Terminal` implementation, overlay margins, click/drag-capture parity, native image escapes, and global raw input interception. |
@@ -28,7 +28,7 @@ cargo test --manifest-path agent/ui/frontend/Cargo.toml --locked
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test agent/ui/workspace.test.ts
 ```
 
-The Node suite exercises a real isolated Pi session with a Ratatui subprocess. It tests cell styles and cursor columns, command invocation into an unmodified native extension dialog, a floating overlay taking and returning focus, inline timer-driven redraws, the local installed editor replacement, registered entry rendering, a session-originated transcript entry and clean exit. Rust uses its test backend for these snapshots. They are assertions about rendering and input routing, not a physical keyboard test.
+The Node suite exercises a real isolated Pi session with a Ratatui subprocess. It tests cell styles and cursor columns, command invocation into an unmodified native extension dialog, a floating overlay taking and returning focus, inline timer-driven redraws, the local installed editor replacement, registered entry rendering, a session-originated transcript entry, searching and resuming a saved session through the stock picker, and clean exit. Rust uses its test backend for these snapshots. They are assertions about rendering and input routing, not a physical keyboard test.
 
 On Windows, run:
 
