@@ -467,5 +467,27 @@ export async function discoverAgents(cwd: string, scope: AgentScope, _reserved?:
   result.agents.push(...loaded.agents);
   result.errors.push(...loaded.errors);
  }
+ // A .pi_agent.yaml at the project root adds agents without any code.
+ const rootFile = path.join(cwd, ".pi_agent.yaml");
+ if (scope !== "user" && fs.existsSync(rootFile)) {
+  try {
+   const names = new Set(result.agents.map((agent) => agent.name));
+   for (const [i, doc] of loadAgentDocuments(rootFile).entries()) {
+    const validated = validateDeclaration(doc, rootFile, i);
+    if (typeof validated === "string") {
+     result.errors.push(validated);
+     continue;
+    }
+    if (names.has(validated.name)) {
+     result.errors.push(`Duplicate or reserved agent name ${JSON.stringify(validated.name)} in ${rootFile}`);
+     continue;
+    }
+    names.add(validated.name);
+    result.agents.push({ ...validated, source: "project", filePath: rootFile });
+   }
+  } catch (error) {
+   result.errors.push(`Failed to load ${rootFile}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+ }
  return result;
 }
