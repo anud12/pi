@@ -26,7 +26,6 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 }
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
-import { registerTeam } from "./team.ts";
 import { registerAgentSelector } from "./selector.ts";
 import { parseModelSpec } from "./model-spec.ts";
 import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
@@ -774,5 +773,4 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	registerTeam(pi, getSelectedAgent);
 }

@@ -53,15 +53,6 @@ export interface AgentDeclaration {
   * /configure-agent-current (see slots.ts).
   */
  slot?: string;
- /** The team this agent leads: resident associates it owns. */
- team?: {
-  associates: Array<{
-   name: string;
-   subagent: string;
-   heartbeat_period?: number;
-   scale_to_zero_after?: number;
-  }>;
- };
 }
 
 import { createJiti } from "jiti";
