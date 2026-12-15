@@ -19,11 +19,11 @@ node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ~/.pi/agent/ui/workspace.ts
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ~/.pi/agent/ui/workspace.ts --continue
 ```
 
-PowerShell equivalent:
+In PowerShell, the launcher builds the default binary if it is missing and forwards all Pi arguments:
 
 ```powershell
-cargo build --manifest-path "$HOME/.pi/agent/ui/frontend/Cargo.toml" --locked
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$HOME/.pi/agent/ui/workspace.ts"
+& "$HOME/.pi/agent/ui/pi-workspace.ps1"
+& "$HOME/.pi/agent/ui/pi-workspace.ps1" --continue
 ```
 
 Set `PI_UI_BINARY` to use a different absolute path, such as a release build. If the launcher says the installed Pi version is unsupported, use stock `pi` until the integration is updated. `--help`, `--version`, print mode, and stock RPC bypass the workspace; they do not start a Ratatui renderer. Piped stdin is classified by Pi's usual CLI rules.
