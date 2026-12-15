@@ -12,14 +12,15 @@ Requirements: Node.js 24+, Rust/Cargo, the managed Pi 1.6.0 installation under `
 cargo build --manifest-path ~/.pi/agent/ui/frontend/Cargo.toml --locked
 ```
 
-Launch from the project you want Pi to work in (arguments are normal Pi arguments):
+Launch from the project you want Pi to work in. `pi-tui` lives next to the stock `pi` command, builds the default frontend if it is missing, and forwards Pi arguments:
 
 ```sh
-node ~/.pi/agent/ui/workspace.ts
-node ~/.pi/agent/ui/workspace.ts --continue
+pi-tui
+pi-tui --continue
+pi-tui -FrameView --continue  # Show frame diagnostics for screen recordings
 ```
 
-In PowerShell, the launcher builds the default binary if it is missing and forwards all Pi arguments:
+You can also call the PowerShell launcher by path:
 
 ```powershell
 & "$HOME/.pi/agent/ui/pi-workspace.ps1"

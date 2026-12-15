@@ -6,6 +6,11 @@
 !/agent/settings.json
 !/agent/models.json
 !/agent/permissions.json
+!/agent/bin/
+/agent/bin/*
+!/agent/bin/pi-tui
+!/agent/bin/pi-tui.cmd
+!/agent/bin/pi-tui.ps1
 !/agent/extensions/
 !/agent/ui/
 

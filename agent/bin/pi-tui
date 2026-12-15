@@ -1,0 +1,21 @@
+#!/bin/sh
+basedir=$(CDPATH= cd -- "$(dirname -- "$0")/../ui" && pwd) || exit 1
+frontend="$basedir/frontend"
+command -v node >/dev/null 2>&1 || { echo 'Pi Workspace requires Node.js 24+ on PATH.' >&2; exit 127; }
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) binary=pi-ui.exe ;; *) binary=pi-ui ;; esac
+
+if [ "${1:-}" = -FrameView ]; then
+    shift
+    target="$frontend/target/frame-trace"
+    cargo build --manifest-path "$frontend/Cargo.toml" --locked --target-dir "$target" || exit $?
+    PI_UI_BINARY="$target/debug/$binary"
+    if [ "$binary" = pi-ui.exe ]; then
+        PI_UI_BINARY=$(cygpath -aw "$PI_UI_BINARY") || exit 1
+    fi
+    PI_UI_FRAME_VIEW=1
+    export PI_UI_BINARY PI_UI_FRAME_VIEW
+elif [ -z "${PI_UI_BINARY:-}" ] && [ ! -f "$frontend/target/debug/$binary" ]; then
+    cargo build --manifest-path "$frontend/Cargo.toml" --locked || exit $?
+fi
+
+exec node "$basedir/workspace.ts" "$@"
