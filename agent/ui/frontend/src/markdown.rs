@@ -54,6 +54,11 @@ pub fn render_md(text: &str, base: Style) -> Vec<Line<'static>> {
             Event::Text(t) => cur.push_str(&t),
             Event::Code(t) => cur.push_str(&format!("`{t}`")),
             Event::SoftBreak | Event::HardBreak => flush(&mut cur, &style, &mut out),
+            // Paragraph boundaries must flush too, or consecutive paragraphs
+            // concatenate onto one line.
+            Event::End(TagEnd::Paragraph) => flush(&mut cur, &style, &mut out),
+            // Inline HTML (e.g. <name> placeholders) would otherwise vanish.
+            Event::Html(t) | Event::InlineHtml(t) => cur.push_str(&t),
             Event::Rule => {
                 flush(&mut cur, &style, &mut out);
                 out.push(Line::from(Span::styled("─".repeat(40), base.fg(Color::DarkGray))));
@@ -66,4 +71,24 @@ pub fn render_md(text: &str, base: Style) -> Vec<Line<'static>> {
         out.push(Line::from(Span::styled(text.to_string(), base)));
     }
     out
+}
+#[cfg(test)]
+mod tests {
+    use super::render_md;
+    use ratatui::style::Style;
+
+    #[test]
+    fn paragraphs_do_not_concatenate() {
+        let lines = render_md("first.\n\nsecond.", Style::default());
+        let texts: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].contains("first."));
+        assert!(texts[1].contains("second."));
+    }
+
+    #[test]
+    fn inline_html_is_preserved() {
+        let lines = render_md("add <name> here", Style::default());
+        assert!(lines.iter().any(|l| l.to_string().contains("<name>")));
+    }
 }
