@@ -256,6 +256,7 @@ struct App {
     completion_pending: Option<u64>,
     choices: Vec<Choice>,
     side: bool,
+    frame_view: bool,
     scroll_back: usize,
 }
 impl App {
@@ -531,7 +532,7 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
     ])
     .split(parts[1]);
     let transcript = bordered(" Transcript · PgUp/PgDn ");
-    let inner = transcript.inner(main[0]);
+    let transcript_inner = transcript.inner(main[0]);
     f.render_widget(transcript, main[0]);
     let entry_surfaces: HashMap<_, _> = app
         .surfaces
@@ -541,19 +542,19 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
                 return None;
             }
             let entry_id = s.id.strip_prefix("entry:")?;
-            measured.insert(s.id.clone(), inner);
+            measured.insert(s.id.clone(), transcript_inner);
             Some((entry_id, s))
         })
         .collect();
     let (rows, max_scroll) = cache.viewport(
-        inner.width,
-        inner.height,
+        transcript_inner.width,
+        transcript_inner.height,
         app.scroll_back,
         app.entries.len(),
         |index| render_entry(&app.entries[index], &entry_surfaces, app.expanded),
     );
-    f.render_widget(Paragraph::new(rows), inner);
-    draw_transcript_scrollbar(f, main[0], inner, max_scroll, app.scroll_back);
+    f.render_widget(Paragraph::new(rows), transcript_inner);
+    draw_transcript_scrollbar(f, main[0], transcript_inner, max_scroll, app.scroll_back);
     f.render_widget(
         Paragraph::new(
             app.context
@@ -667,7 +668,42 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
             draw_dialog(f, d, area, active.as_ref() == Some(id));
         }
     }
+    if app.frame_view {
+        draw_frame_view(f, transcript_inner, main[1], max_scroll, app.scroll_back);
+    }
     (measured, max_scroll)
+}
+
+fn draw_frame_view(
+    f: &mut Frame,
+    transcript: Rect,
+    sidebar: Rect,
+    max_scroll: usize,
+    scroll_back: usize,
+) {
+    if sidebar.width < 18 || sidebar.height < 6 || transcript.is_empty() {
+        return;
+    }
+    // Fingerprint the actual text cells after compositing, excluding the diagnostic itself.
+    let mut digest = DefaultHasher::new();
+    let buffer = f.buffer_mut();
+    for y in transcript.y..transcript.bottom() {
+        for x in transcript.x..transcript.right() {
+            buffer[(x, y)].symbol().hash(&mut digest);
+        }
+    }
+    let fingerprint = digest.finish() as u32;
+    let badge = format!("F{} T{fingerprint:08x}", f.count());
+    let panel = Rect::new(sidebar.x + 1, sidebar.bottom() - 3, sidebar.width - 2, 2);
+    f.render_widget(Clear, panel);
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from(badge),
+            Line::from(format!("Back {}/{max_scroll}", scroll_back.min(max_scroll))),
+        ])
+        .style(Style::default().fg(Color::Cyan)),
+        panel,
+    );
 }
 
 fn draw_transcript_scrollbar(
@@ -1113,6 +1149,7 @@ fn run_loop<B: Backend>(
 ) -> io::Result<()> {
     let mut app = App {
         side: true,
+        frame_view: std::env::var("PI_UI_FRAME_VIEW").as_deref() == Ok("1"),
         ..Default::default()
     };
     let mut trace = if test {
@@ -1432,6 +1469,38 @@ pub fn run(test: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_view_separates_redraw_count_from_transcript_changes() -> io::Result<()> {
+        let mut terminal = Terminal::new(TestBackend::new(100, 36))?;
+        let mut cache = TranscriptCache::default();
+        let mut app = App {
+            side: true,
+            frame_view: true,
+            ..Default::default()
+        };
+        let mut badge = |app: &App, cache: &mut TranscriptCache| -> io::Result<(String, String)> {
+            terminal.draw(|f| {
+                draw(f, app, cache);
+            })?;
+            let buf = terminal.backend().buffer();
+            let badge: String = (68..99).map(|x| buf[(x, 26)].symbol()).collect();
+            let (seq, digest) = badge.trim().split_once(' ').expect("frame badge");
+            Ok((seq.to_owned(), digest.to_owned()))
+        };
+        let (first, original) = badge(&app, &mut cache)?;
+        app.editor.set("same width draft".into());
+        let (next, unchanged) = badge(&app, &mut cache)?;
+        assert_ne!(first, next);
+        assert_eq!(original, unchanged);
+        app.entries.push(Entry {
+            id: "1".into(),
+            role: "user".into(),
+            text: "changed transcript".into(),
+        });
+        assert_ne!(original, badge(&app, &mut cache)?.1);
+        Ok(())
+    }
 
     #[test]
     fn typing_on_a_new_prompt_line_does_not_move_the_transcript() -> io::Result<()> {
