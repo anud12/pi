@@ -14,7 +14,9 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{
+        Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
     Frame, Terminal,
 };
 use serde::Deserialize;
@@ -548,6 +550,7 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
         |index| render_entry(&app.entries[index], &entry_surfaces, app.expanded),
     );
     f.render_widget(Paragraph::new(rows), inner);
+    draw_transcript_scrollbar(f, main[0], inner, max_scroll, app.scroll_back);
     f.render_widget(
         Paragraph::new(
             app.context
@@ -662,6 +665,30 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
         }
     }
     (measured, max_scroll)
+}
+
+fn draw_transcript_scrollbar(
+    f: &mut Frame,
+    pane: Rect,
+    viewport: Rect,
+    max_scroll: usize,
+    scroll_back: usize,
+) {
+    if max_scroll == 0 || viewport.height == 0 || viewport.width == 0 {
+        return;
+    }
+    // Replace the right border only between its corners. The scrollbar never changes wrap width.
+    let track = Rect::new(pane.right() - 1, viewport.y, 1, viewport.height);
+    let mut state = ScrollbarState::new(max_scroll + 1)
+        .position(max_scroll.saturating_sub(scroll_back))
+        .viewport_content_length(viewport.height.into());
+    let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some("│"))
+        .thumb_symbol("█")
+        .thumb_style(Style::default().fg(Color::Cyan));
+    f.render_stateful_widget(bar, track, &mut state);
 }
 
 fn render_entry(
@@ -1371,6 +1398,29 @@ pub fn run(test: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_scrollbar_tracks_the_viewport_and_stays_on_the_border() -> io::Result<()> {
+        let mut terminal = Terminal::new(TestBackend::new(10, 8))?;
+        for (max_scroll, scroll_back, thumb_row) in
+            [(100, 0, Some(6)), (100, 100, Some(1)), (0, 0, None)]
+        {
+            terminal.draw(|f| {
+                let pane = f.area();
+                let block = bordered(" Transcript ");
+                let viewport = block.inner(pane);
+                f.render_widget(block, pane);
+                f.render_widget(Paragraph::new("12345678"), viewport);
+                draw_transcript_scrollbar(f, pane, viewport, max_scroll, scroll_back);
+            })?;
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(8, 1)].symbol(), "8");
+            assert_eq!(buffer[(9, 0)].symbol(), "┐");
+            assert_eq!(buffer[(9, 7)].symbol(), "┘");
+            assert_eq!((1..7).find(|&y| buffer[(9, y)].symbol() == "█"), thumb_row);
+        }
+        Ok(())
+    }
 
     #[test]
     fn overlay_focus_restores_the_previous_interaction() {

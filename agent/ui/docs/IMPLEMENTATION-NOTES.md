@@ -34,6 +34,7 @@ Set `PI_UI_BINARY` to choose the build under test. Compare the same build profil
 
 ### Remaining scaling limits
 
+- The transcript scrollbar is a position indicator, painted over the panel's right border so it never changes the text wrap width. It uses wrapped rows, not entry counts, and converts the bottom-relative scroll offset to a top-relative position. Scrolling uses the wheel or PgUp/PgDn; the thumb is not draggable.
 - The first layout and transcript-width changes still wrap all entries synchronously, including old ones. For very large sessions, consider viewport-first loading or progressive measurement with stable scroll anchors. The cache currently retains wrapped rows for all entries, trading memory for typing latency.
 - Changing an early entry recomputes later cumulative offsets, though their rows aren't rendered again. For highly mutable history consider a dynamic prefix-sum index; for normal append-heavy sessions the current vector is simple and cheap.
 - A streamed edit to a very large entry still parses that entire entry. Bound per-frame work and consider block-level incremental parsing or throttled visual updates if that shows up in a profile. Not all model deltas need their own paint.
