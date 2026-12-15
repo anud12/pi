@@ -12,11 +12,16 @@
 # Allow UI rewrite source: protocol, bridge, ratatui frontend.
 /agent/ui/**
 !/agent/ui/*.ts
-!/agent/ui/PI-UI-REFERENCE.md
+!/agent/ui/*.md
+!/agent/ui/docs/
+!/agent/ui/docs/*.md
+!/agent/ui/conpty.py
+!/agent/ui/workspace-console.py
 !/agent/ui/protocol/
 !/agent/ui/protocol/*.ts
 !/agent/ui/frontend/
 !/agent/ui/frontend/Cargo.toml
+!/agent/ui/frontend/Cargo.lock
 !/agent/ui/frontend/src/
 !/agent/ui/frontend/src/*.rs
 

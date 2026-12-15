@@ -4,6 +4,7 @@
 mod app;
 mod markdown;
 mod protocol;
+mod workspace;
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -26,6 +27,13 @@ enum Msg {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if matches!(args.get(1).map(String::as_str), Some("--workspace" | "--workspace-test")) {
+        if let Err(error) = workspace::run(args[1] == "--workspace-test") {
+            eprintln!("pi workspace: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let demo = args.iter().any(|a| a == "--demo");
 
     enable_raw_mode().expect("raw mode");
