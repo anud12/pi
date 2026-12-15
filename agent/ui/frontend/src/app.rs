@@ -44,7 +44,6 @@ pub struct App {
     pub editor: String,
     pub custom: Option<CustomState>,
     pub last_custom_width: Option<usize>,
-    pub should_exit: bool,
 }
 
 pub fn parse_color(s: &str) -> Option<Color> {
@@ -79,7 +78,6 @@ impl App {
             editor: String::new(),
             custom: None,
             last_custom_width: None,
-            should_exit: false,
         }
     }
 
@@ -124,7 +122,7 @@ impl App {
                 Constraint::Length(header_h),
                 Constraint::Min(3),
                 Constraint::Length(if self.status.is_empty() { 0 } else { 1 }),
-                Constraint::Length(self.widget_lines_len() as u16),
+                Constraint::Length(self.widget_lines_len()),
                 Constraint::Length(1),
                 Constraint::Length(1),
                 Constraint::Length(footer_h),

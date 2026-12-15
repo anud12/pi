@@ -22,7 +22,6 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 enum Msg {
     Intent(Intent),
     Key(KeyEvent),
-    Tick,
     Eof,
 }
 
@@ -59,15 +58,7 @@ fn main() {
         let _ = tx_in.send(Msg::Eof);
     });
 
-    // mouse capture + tick driver
     execute!(stdout, crossterm::event::EnableMouseCapture).ok();
-    let tx2 = tx.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if tx2.send(Msg::Tick).is_err() {
-            break;
-        }
-    });
 
     let mut app = App::new();
     if demo {
@@ -114,25 +105,18 @@ fn main() {
             }
         }
 
-        // drain pending messages
-        let mut dirty = false;
+        // Drain pending messages, then poll for input before the next redraw.
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                Msg::Tick => dirty = true,
                 Msg::Eof => break 'outer,
-                Msg::Intent(intent) => {
-                    apply_intent(&mut app, intent, &mut out);
-                    dirty = true;
-                }
+                Msg::Intent(intent) => apply_intent(&mut app, intent, &mut out),
                 Msg::Key(key) => {
                     if handle_key(&mut app, key, &mut out) {
                         break 'outer;
                     }
-                    dirty = true;
                 }
             }
         }
-        // Always poll for terminal input; the tick thread keeps dirty true.
         if event::poll(std::time::Duration::from_millis(50)).unwrap_or(false) {
             if let Ok(ev) = event::read() {
                 if tx.send(Msg::Key(ev)).is_err() {

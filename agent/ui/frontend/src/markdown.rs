@@ -12,7 +12,7 @@ pub fn render_md(text: &str, base: Style) -> Vec<Line<'static>> {
     let mut style = base;
     let mut depth = 0usize;
 
-    let mut flush = |cur: &mut String, style: &Style, out: &mut Vec<Line<'static>>| {
+    let flush = |cur: &mut String, style: &Style, out: &mut Vec<Line<'static>>| {
         let trimmed = cur.trim_end();
         if !trimmed.is_empty() {
             out.push(Line::from(Span::styled(trimmed.to_string(), *style)));

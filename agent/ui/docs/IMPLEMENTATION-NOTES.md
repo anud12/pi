@@ -27,7 +27,7 @@ These are loopback/render benchmarks, **not** physical key-to-screen measurement
 Run from the repo root:
 
 ```powershell
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON agent/ui/workspace-benchmark.ts path/to/session.jsonl 20
+node agent/ui/workspace-benchmark.ts path/to/session.jsonl 20
 ```
 
 Set `PI_UI_BINARY` to choose the build under test. Compare the same build profile, viewport, fixture, and sample count. The script reads JSONL, projects the active branch to transcript data, then drives the test renderer. It does not open a writable session or call the model. The real fixture lives at `agent/ui/benchmarks/01a27564-944f-739e-a7a1-61fb1aae48d8/session.jsonl` on the machine where it was captured and is intentionally ignored by Git. It contains real session data; don't include it in benchmark output or a public test fixture.

@@ -25,7 +25,7 @@ Run from the root of this repo:
 ```sh
 cargo build --manifest-path agent/ui/frontend/Cargo.toml --locked
 cargo test --manifest-path agent/ui/frontend/Cargo.toml --locked
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test agent/ui/workspace.test.ts
+node --test agent/ui/workspace.test.ts
 ```
 
 The Node suite exercises a real isolated Pi session with a Ratatui subprocess. It tests cell styles and cursor columns, command invocation into an unmodified native extension dialog, a floating overlay taking and returning focus, inline timer-driven redraws, the local installed editor replacement, registered entry rendering, a session-originated transcript entry, searching and resuming a saved session through the stock picker, and clean exit. Rust uses its test backend for these snapshots. They are assertions about rendering and input routing, not a physical keyboard test.

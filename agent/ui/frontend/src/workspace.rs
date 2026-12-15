@@ -478,7 +478,7 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
     };
     let region_height = |slot| {
         visible(slot)
-            .map(|s| s.rows.len().max(1).min(4) as u16)
+            .map(|s| s.rows.len().clamp(1, 4) as u16)
             .sum::<u16>()
             .min(6)
     };

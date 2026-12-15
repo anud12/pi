@@ -15,8 +15,8 @@ cargo build --manifest-path ~/.pi/agent/ui/frontend/Cargo.toml --locked
 Launch from the project you want Pi to work in (arguments are normal Pi arguments):
 
 ```sh
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ~/.pi/agent/ui/workspace.ts
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ~/.pi/agent/ui/workspace.ts --continue
+node ~/.pi/agent/ui/workspace.ts
+node ~/.pi/agent/ui/workspace.ts --continue
 ```
 
 In PowerShell, the launcher builds the default binary if it is missing and forwards all Pi arguments:
@@ -52,7 +52,7 @@ Use `/resume` to open the same searchable session picker as stock Pi. The native
 The managed release already ships an example for interactive overlays. Use it unchanged:
 
 ```sh
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ~/.pi/agent/ui/workspace.ts --offline --no-session \
+node ~/.pi/agent/ui/workspace.ts --offline --no-session \
   --extension ~/.pi/agent/install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/examples/extensions/overlay-test.ts
 ```
 

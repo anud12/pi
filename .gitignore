@@ -13,6 +13,7 @@
 /agent/ui/**
 !/agent/ui/*.ts
 !/agent/ui/*.md
+!/agent/ui/package.json
 !/agent/ui/pi-workspace.ps1
 !/agent/ui/docs/
 !/agent/ui/docs/*.md

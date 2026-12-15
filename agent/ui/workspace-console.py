@@ -40,8 +40,7 @@ def main():
         """, (package / "dist/index.js").resolve().as_uri()], cwd=temp, text=True, encoding="utf-8").strip()
 
         def start(entry, *args):
-            command = [sys.executable, __file__, "--console-child", node,
-                       "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", str(entry),
+            command = [sys.executable, __file__, "--console-child", node, str(entry),
                        "--offline", "--continue", *args]
             return ConPty(subprocess.list2cmdline(command), cwd=temp)
 

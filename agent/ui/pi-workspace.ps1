@@ -18,5 +18,5 @@ if (-not $env:PI_UI_BINARY -and -not (Test-Path -LiteralPath $defaultBinary -Pat
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-& $node.Source --disable-warning=MODULE_TYPELESS_PACKAGE_JSON (Join-Path $PSScriptRoot 'workspace.ts') @piArgs
+& $node.Source (Join-Path $PSScriptRoot 'workspace.ts') @piArgs
 exit $LASTEXITCODE
