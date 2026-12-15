@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { componentFrame, nativeKey } from "./workspace-components.ts";
 import { connectWorkspace, type Wire } from "./workspace-link.ts";
-import { WorkspaceHost, type PiModules } from "./workspace-host.ts";
+import { guardAutocomplete, WorkspaceHost, type PiModules } from "./workspace-host.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packages = resolve(here, "../install/releases/1.6.0/node_modules/@earendil-works");
@@ -35,6 +35,20 @@ test("component frames preserve styles and column cursors, without terminal cont
 	assert(modules.tui.matchesKey(nativeKey({ key: "enter", shift: true })!, "shift+enter"));
 });
 
+test("compatibility editor rejects a stale autocomplete selection on fast input", async () => {
+	const item = { value: "/timed", label: "/timed" };
+	const provider = guardAutocomplete({
+		getSuggestions: async () => ({ items: [item], prefix: "/t" }),
+		applyCompletion: (_lines, row, col, selected) => {
+			assert.equal(selected, item);
+			return { lines: [selected.value], cursorLine: row, cursorCol: col };
+		},
+	});
+	const old = await provider.getSuggestions(["/t"], 0, 2, { signal: new AbortController().signal });
+	assert.deepEqual(provider.applyCompletion(["/t"], 0, 2, old!.items[0]!, old!.prefix).lines, ["/timed"]);
+	assert.deepEqual(provider.applyCompletion(["/timed-select"], 0, 13, old!.items[0]!, old!.prefix).lines, ["/timed-select"]);
+});
+
 test("real Pi session → Ratatui → unchanged extension dialog, float, inline component, custom editor", { timeout: 35000 }, async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-workspace-"));
 	const agentDir = join(cwd, "agent");
@@ -47,6 +61,8 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 		const services = await api.createAgentSessionServices({ cwd, agentDir, settingsManager: api.SettingsManager.inMemory(), resourceLoaderOptions: {
 			additionalExtensionPaths: [example("timed-confirm"), example("overlay-test"), example("snake"), resolve(here, "../extensions/history-branch.ts"), resolve(here, "../extensions/system-prompt-view.ts")],
 			extensionFactories: [{ name: "workspace-test", factory: (pi) => {
+				// Registered commands run before this hook. Never let a misrouted key sequence call a provider.
+				pi.on("input", (_event, ctx) => { ctx.ui.notify("Unexpected model prompt blocked by test", "error"); return { action: "handled" }; });
 				pi.registerCommand("record-legacy", { handler: async () => { pi.appendEntry("system-prompt-view", { label: "Legacy view", text: "ENTRY_RENDERER_OUTPUT" }); } });
 			} }],
 		} });

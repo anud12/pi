@@ -16,6 +16,36 @@ type Runtime = InstanceType<PiModules["api"]["AgentSessionRuntime"]>;
 type Session = Runtime["session"];
 type NativeOptions = import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js").InteractiveModeOptions;
 type NativeUi = import("../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js").ExtensionUIContext;
+type AutocompleteProvider = Parameters<Parameters<NativeUi["addAutocompleteProvider"]>[0]>[0];
+type AutocompleteItem = Parameters<AutocompleteProvider["applyCompletion"]>[3];
+
+/** Never apply a selection rendered for a previous draft while a new completion is pending. */
+export function guardAutocomplete(provider: AutocompleteProvider): AutocompleteProvider {
+	const origins = new WeakMap<AutocompleteItem, { origin: { lines: string[]; row: number; col: number }; item: AutocompleteItem }>();
+	return {
+		get triggerCharacters() { return provider.triggerCharacters; },
+		shouldTriggerFileCompletion: (lines, row, col) => provider.shouldTriggerFileCompletion?.(lines, row, col) ?? true,
+		async getSuggestions(lines, row, col, options) {
+			const origin = { lines: [...lines], row, col };
+			const result = await provider.getSuggestions(lines, row, col, options);
+			if (!result) return null;
+			// Providers can reuse item objects across requests. Give each menu its own identity.
+			return { ...result, items: result.items.map((item) => {
+				const choice = { ...item };
+				origins.set(choice, { origin, item });
+				return choice;
+			}) };
+		},
+		applyCompletion(lines, row, col, item, prefix) {
+			const recorded = origins.get(item);
+			const origin = recorded?.origin;
+			if (!recorded || !origin || origin.row !== row || origin.col !== col || origin.lines.length !== lines.length || origin.lines.some((line, i) => line !== lines[i])) {
+				return { lines, cursorLine: row, cursorCol: col };
+			}
+			return provider.applyCompletion(lines, row, col, recorded.item, prefix);
+		},
+	};
+}
 interface DialogOptions { signal?: AbortSignal; timeout?: number }
 interface DialogResult { value?: string; confirmed?: boolean; cancelled?: boolean }
 const builtin = {
@@ -195,12 +225,12 @@ export class WorkspaceHost {
 		];
 	}
 	private autocompleteProvider() {
-		let provider: Parameters<Parameters<NativeUi["addAutocompleteProvider"]>[0]>[0] = new this.modules.tui.CombinedAutocompleteProvider(this.commandList(), this.session.sessionManager.getCwd());
+		let provider: AutocompleteProvider = new this.modules.tui.CombinedAutocompleteProvider(this.commandList(), this.session.sessionManager.getCwd());
 		for (const wrapper of this.autocompleteWrappers) provider = wrapper(provider);
 		return provider;
 	}
 	private updateEditorAutocomplete() {
-		if (this.editor?.setAutocompleteProvider) this.editor.setAutocompleteProvider(this.autocompleteProvider());
+		if (this.editor?.setAutocompleteProvider) this.editor.setAutocompleteProvider(guardAutocomplete(this.autocompleteProvider()));
 	}
 	private async complete(id: number, draft: string, cursor: number) {
 		this.completing?.abort();

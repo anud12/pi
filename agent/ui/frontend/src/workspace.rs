@@ -1,4 +1,5 @@
 //! Structured workspace. No arbitrary terminal sequences from the host are executed here.
+use crate::workspace_transcript::TranscriptCache;
 use crossterm::{
     cursor::Show,
     event::{
@@ -19,11 +20,11 @@ use ratatui::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::{self, BufRead, BufReader, Write},
     net::TcpStream,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -464,7 +465,7 @@ fn render_editor(f: &mut Frame, editor: &Editor, area: Rect, focused: bool, plac
         ));
     }
 }
-fn draw(f: &mut Frame, app: &App) -> BTreeMap<String, Rect> {
+fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<String, Rect>, usize) {
     let area = f.area();
     let mut measured = BTreeMap::new();
     let active = app.active();
@@ -527,49 +528,26 @@ fn draw(f: &mut Frame, app: &App) -> BTreeMap<String, Rect> {
     let transcript = bordered(" Transcript · PgUp/PgDn ");
     let inner = transcript.inner(main[0]);
     f.render_widget(transcript, main[0]);
-    let mut lines = vec![];
-    for e in &app.entries {
-        lines.push(Line::styled(
-            format!("[{}]", line(&e.role)),
-            Style::default().fg(Color::Cyan),
-        ));
-        if let Some(s) = app
-            .surfaces
-            .iter()
-            .find(|s| s.slot == "entry" && s.id.strip_prefix("entry:") == Some(&e.id))
-        {
-            measured.insert(s.id.clone(), inner);
-            lines.extend(s.rows.iter().map(|row| {
-                Line::from(
-                    row.iter()
-                        .map(|part| Span::styled(line(&part.text), style(part)))
-                        .collect::<Vec<_>>(),
-                )
-            }));
-        } else {
-            let mut body = crate::markdown::render_md(&text(&e.text), Style::default());
-            if e.role == "tool" && !app.expanded && body.len() > 5 {
-                body.truncate(5);
-                body.push(Line::styled(
-                    "… Ctrl+O to expand",
-                    Style::default().fg(Color::DarkGray),
-                ));
+    let entry_surfaces: HashMap<_, _> = app
+        .surfaces
+        .iter()
+        .filter_map(|s| {
+            if s.slot != "entry" || s.hidden {
+                return None;
             }
-            lines.extend(body);
-        }
-    }
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = paragraph.line_count(inner.width);
-    f.render_widget(
-        paragraph.scroll((
-            total
-                .saturating_sub(inner.height.into())
-                .saturating_sub(app.scroll_back)
-                .min(u16::MAX as usize) as u16,
-            0,
-        )),
-        inner,
+            let entry_id = s.id.strip_prefix("entry:")?;
+            measured.insert(s.id.clone(), inner);
+            Some((entry_id, s))
+        })
+        .collect();
+    let (rows, max_scroll) = cache.viewport(
+        inner.width,
+        inner.height,
+        app.scroll_back,
+        app.entries.len(),
+        |index| render_entry(&app.entries[index], &entry_surfaces, app.expanded),
     );
+    f.render_widget(Paragraph::new(rows), inner);
     f.render_widget(
         Paragraph::new(
             app.context
@@ -683,8 +661,40 @@ fn draw(f: &mut Frame, app: &App) -> BTreeMap<String, Rect> {
             draw_dialog(f, d, area, active.as_ref() == Some(id));
         }
     }
-    measured
+    (measured, max_scroll)
 }
+
+fn render_entry(
+    entry: &Entry,
+    surfaces: &HashMap<&str, &Surface>,
+    expanded: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::styled(
+        format!("[{}]", line(&entry.role)),
+        Style::default().fg(Color::Cyan),
+    )];
+    if let Some(surface) = surfaces.get(entry.id.as_str()) {
+        lines.extend(surface.rows.iter().map(|row| {
+            Line::from(
+                row.iter()
+                    .map(|part| Span::styled(line(&part.text), style(part)))
+                    .collect::<Vec<_>>(),
+            )
+        }));
+    } else {
+        let mut body = crate::markdown::render_md(&text(&entry.text), Style::default());
+        if entry.role == "tool" && !expanded && body.len() > 5 {
+            body.truncate(5);
+            body.push(Line::styled(
+                "… Ctrl+O to expand",
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        lines.extend(body);
+    }
+    lines
+}
+
 fn draw_float(f: &mut Frame, s: &Surface, area: Rect, active: bool) -> Rect {
     let bounds = float_rect(s, area);
     let block = surface_block(s, bounds);
@@ -1014,8 +1024,9 @@ fn component_input(out: &mut TcpStream, app: &App, id: &str, ev: Event) -> io::R
 }
 
 fn send(out: &mut TcpStream, value: Value) -> io::Result<()> {
-    serde_json::to_writer(&mut *out, &value)?;
-    out.write_all(b"\n")
+    let mut frame = serde_json::to_vec(&value)?;
+    frame.push(b'\n');
+    out.write_all(&frame)
 }
 fn test_key(key: &str) -> KeyEvent {
     let (code, modifiers) = if let Some(c) = key.strip_prefix("ctrl+") {
@@ -1053,16 +1064,18 @@ fn run_loop<B: Backend>(
         side: true,
         ..Default::default()
     };
+    let mut cache = TranscriptCache::default();
+    let mut entry_indices = HashMap::new();
     let mut dirty = true;
     let mut last_size = None;
     let mut last_focus = None;
-    let mut countdown_draw = std::time::Instant::now();
-    loop {
+    let mut countdown_draw = Instant::now();
+    'running: loop {
         if app.dialogs.iter().any(|d| d.deadline_ms.is_some())
             && countdown_draw.elapsed() >= Duration::from_millis(150)
         {
             dirty = true;
-            countdown_draw = std::time::Instant::now();
+            countdown_draw = Instant::now();
         }
         if dirty {
             let size = terminal.size()?;
@@ -1083,10 +1096,12 @@ fn run_loop<B: Backend>(
                 )?;
                 last_size = Some(size);
             }
-            let mut geometry = BTreeMap::new();
+            let mut layout = (BTreeMap::new(), 0);
             terminal.draw(|f| {
-                geometry = draw(f, &app);
+                layout = draw(f, &app, &mut cache);
             })?;
+            let (geometry, max_scroll) = layout;
+            app.scroll_back = app.scroll_back.min(max_scroll);
             for (id, rect) in &geometry {
                 if app.geometry.get(id) != Some(rect) {
                     send(
@@ -1098,111 +1113,166 @@ fn run_loop<B: Backend>(
             app.geometry = geometry;
         }
         dirty = false;
-        match rx.recv_timeout(Duration::from_millis(12)) {
+        let wait = if !test && event::poll(Duration::ZERO)? {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(8)
+        };
+        match rx.recv_timeout(wait) {
             Ok(message) => {
-                dirty = true;
-                match message {
-                    Message::Quit => break,
-                    Message::Entry { entry } => {
-                        if let Some(old) = app.entries.iter_mut().find(|e| e.id == entry.id) {
-                            *old = entry;
-                        } else {
-                            app.entries.push(entry);
+                // Coalesce bursts (especially tool/assistant deltas) without giving the host
+                // unlimited time ahead of keyboard input. Keep all messages in order.
+                let batch_started = Instant::now();
+                let rest = std::iter::from_fn(|| {
+                    if batch_started.elapsed() >= Duration::from_millis(3) {
+                        return None;
+                    }
+                    rx.try_recv().ok()
+                });
+                for message in std::iter::once(message).chain(rest).take(64) {
+                    dirty = true;
+                    match message {
+                        Message::Quit => break 'running,
+                        Message::Entry { entry } => {
+                            if let Some(&index) = entry_indices.get(&entry.id) {
+                                app.entries[index] = entry;
+                                cache.invalidate(index);
+                            } else {
+                                entry_indices.insert(entry.id.clone(), app.entries.len());
+                                app.entries.push(entry);
+                            }
                         }
-                    }
-                    Message::Reset { entries } => {
-                        app.entries = entries;
-                        app.scroll_back = 0;
-                    }
-                    Message::Completions { id, choices } => {
-                        if app.completion_pending == Some(id) {
-                            app.choices = choices;
+                        Message::Reset { entries } => {
+                            entry_indices = entries
+                                .iter()
+                                .enumerate()
+                                .map(|(index, entry)| (entry.id.clone(), index))
+                                .collect();
+                            app.entries = entries;
+                            cache.clear();
+                            app.scroll_back = 0;
+                        }
+                        Message::Completions { id, choices } => {
+                            if app.completion_pending == Some(id) {
+                                app.choices = choices;
+                                app.completion_pending = None;
+                                app.completion = 0;
+                            }
+                        }
+                        Message::Context { lines } => app.context = lines,
+                        Message::Commands { commands } => {
+                            app.commands = commands;
+                            app.completion = 0;
+                        }
+                        Message::Status { key, text } => {
+                            if let Some(text) = text {
+                                app.status.insert(key, text);
+                            } else {
+                                app.status.remove(&key);
+                            }
+                        }
+                        Message::Notice { text } => app.notice = text,
+                        Message::Draft { text } => {
+                            app.editor.set(text);
+                            app.choices.clear();
                             app.completion_pending = None;
                             app.completion = 0;
                         }
-                    }
-                    Message::Context { lines } => app.context = lines,
-                    Message::Commands { commands } => {
-                        app.commands = commands;
-                        app.completion = 0;
-                    }
-                    Message::Status { key, text } => {
-                        if let Some(text) = text {
-                            app.status.insert(key, text);
-                        } else {
-                            app.status.remove(&key);
-                        }
-                    }
-                    Message::Notice { text } => app.notice = text,
-                    Message::Draft { text } => {
-                        app.editor.set(text);
-                        app.choices.clear();
-                        app.completion_pending = None;
-                        app.completion = 0;
-                    }
-                    Message::ExpandTools { expanded } => app.expanded = expanded,
-                    Message::Title { title } => {
-                        if !test {
-                            execute!(io::stdout(), terminal::SetTitle(line(&title)))?;
-                        }
-                    }
-                    Message::Surface { surface } => app.put_surface(surface),
-                    Message::RemoveSurface { id } | Message::Dismiss { id } => app.remove(&id),
-                    Message::Raise { id } => {
-                        if app.surfaces.iter().any(|s| s.id == id) {
-                            app.focus.retain(|f| f != &id);
-                            app.focus.push(id);
-                        }
-                    }
-                    Message::Blur { id } => app.focus.retain(|f| f != &id),
-                    Message::Dialog { mut dialog } => {
-                        dialog.editor.set(dialog.prefill.clone());
-                        app.focus.push(dialog.id.clone());
-                        app.dialogs.push(dialog);
-                    }
-                    Message::KeyResult { id, consumed } => {
-                        if let Some(key) = app.shortcuts.remove(&id) {
-                            if !consumed && input(&mut app, Event::Key(key), out, true)? {
-                                break;
+                        Message::ExpandTools { expanded } => {
+                            if app.expanded != expanded {
+                                app.expanded = expanded;
+                                for (i, entry) in app.entries.iter().enumerate() {
+                                    if entry.role == "tool" {
+                                        cache.invalidate(i);
+                                    }
+                                }
                             }
                         }
-                    }
-                    Message::TestKey { key } if test => {
-                        if input(&mut app, Event::Key(test_key(&key)), out, false)? {
-                            break;
+                        Message::Title { title } => {
+                            if !test {
+                                execute!(io::stdout(), terminal::SetTitle(line(&title)))?;
+                            }
                         }
+                        Message::Surface { surface } => {
+                            if let Some(i) = surface
+                                .id
+                                .strip_prefix("entry:")
+                                .and_then(|id| entry_indices.get(id))
+                            {
+                                cache.invalidate(*i);
+                            }
+                            app.put_surface(surface);
+                        }
+                        Message::RemoveSurface { id } | Message::Dismiss { id } => {
+                            if let Some(i) = id
+                                .strip_prefix("entry:")
+                                .and_then(|id| entry_indices.get(id))
+                            {
+                                cache.invalidate(*i);
+                            }
+                            app.remove(&id);
+                        }
+                        Message::Raise { id } => {
+                            if app.surfaces.iter().any(|s| s.id == id) {
+                                app.focus.retain(|f| f != &id);
+                                app.focus.push(id);
+                            }
+                        }
+                        Message::Blur { id } => app.focus.retain(|f| f != &id),
+                        Message::Dialog { mut dialog } => {
+                            dialog.editor.set(dialog.prefill.clone());
+                            app.focus.push(dialog.id.clone());
+                            app.dialogs.push(dialog);
+                        }
+                        Message::KeyResult { id, consumed } => {
+                            if let Some(key) = app.shortcuts.remove(&id) {
+                                if !consumed && input(&mut app, Event::Key(key), out, true)? {
+                                    break 'running;
+                                }
+                            }
+                        }
+                        Message::TestKey { key } if test => {
+                            if input(&mut app, Event::Key(test_key(&key)), out, false)? {
+                                break 'running;
+                            }
+                        }
+                        Message::Snapshot if test => {
+                            // Render the state through Ratatui, not from an alternate text-only implementation.
+                            let mut sample = Terminal::new(TestBackend::new(100, 36))?;
+                            sample.draw(|f| {
+                                draw(f, &app, &mut cache);
+                            })?;
+                            let buffer = sample.backend().buffer();
+                            let rows = (0..36)
+                                .map(|y| {
+                                    (0..100)
+                                        .map(|x| buffer[(x, y)].symbol())
+                                        .collect::<String>()
+                                        .trim_end()
+                                        .to_owned()
+                                })
+                                .collect::<Vec<_>>();
+                            send(
+                                out,
+                                json!({"type":"snapshot", "lines":rows, "active":app.active(), "focused":last_focus}),
+                            )?;
+                        }
+                        _ => {}
                     }
-                    Message::Snapshot if test => {
-                        // Render the state through Ratatui, not from an alternate text-only implementation.
-                        let mut sample = Terminal::new(TestBackend::new(100, 36))?;
-                        sample.draw(|f| {
-                            draw(f, &app);
-                        })?;
-                        let buffer = sample.backend().buffer();
-                        let rows = (0..36)
-                            .map(|y| {
-                                (0..100)
-                                    .map(|x| buffer[(x, y)].symbol())
-                                    .collect::<String>()
-                                    .trim_end()
-                                    .to_owned()
-                            })
-                            .collect::<Vec<_>>();
-                        send(
-                            out,
-                            json!({"type":"snapshot", "lines":rows, "active":app.active(), "focused":last_focus}),
-                        )?;
-                    }
-                    _ => {}
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if !test && event::poll(Duration::ZERO)? {
-            dirty = true;
-            if input(&mut app, event::read()?, out, false)? {
-                break;
+        if !test {
+            for _ in 0..32 {
+                if !event::poll(Duration::ZERO)? {
+                    break;
+                }
+                dirty = true;
+                if input(&mut app, event::read()?, out, false)? {
+                    break 'running;
+                }
             }
         }
     }

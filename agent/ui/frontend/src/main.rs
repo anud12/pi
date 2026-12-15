@@ -5,6 +5,7 @@ mod app;
 mod markdown;
 mod protocol;
 mod workspace;
+mod workspace_transcript;
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};

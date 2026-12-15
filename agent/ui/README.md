@@ -64,6 +64,7 @@ Type `/overlay-test`. The window should float over the transcript. Type `rust` i
 - [Extension compatibility](docs/EXTENSIONS.md) — native `ctx.ui`, component emulation, lifecycle and test fixtures.
 - [Architecture and wire protocol](docs/ARCHITECTURE.md) — host seam, transport, frame schema, adding a feature or a frontend.
 - [Parity and verification](docs/PARITY.md) — exact current coverage and remaining work versus stock Pi.
+- [Implementation notes for porting](docs/IMPLEMENTATION-NOTES.md) — typing-lag investigation, reproducible benchmark, platform quirks, and regression checklist.
 - [Stock UI reference](PI-UI-REFERENCE.md) — source-backed feature and extension API inventory for Pi 1.6.0.
 
 ## Files
