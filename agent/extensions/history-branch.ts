@@ -46,9 +46,8 @@ export default function (pi: ExtensionAPI) {
       class HistoryEditor extends CustomEditor {
         handleInput(data: string): void {
           if (this.isShowingAutocomplete()) return super.handleInput(data);
-          const up = keys.matches(data, "tui.editor.cursorUp");
           const down = keys.matches(data, "tui.editor.cursorDown");
-          if (up && this.getCursor().line === 0 && ctx.isIdle()) {
+          if (down && this.getCursor().line === this.getLines().length - 1 && ctx.isIdle()) {
             if (selected < 0) {
               draft = this.getExpandedText();
               originalLeaf = ctx.sessionManager.getLeafId();
@@ -59,19 +58,8 @@ export default function (pi: ExtensionAPI) {
                 if (content.some((part) => part.type !== "text")) return [];
                 return [{ id: entry.id, text: content.map((part) => part.text).join("") }];
               }).reverse();
-            } else {
-              entries[selected].text = this.getExpandedText();
             }
-            const next = selected + 1;
-            if (next < entries.length) {
-              pending = { ...entries[next], index: next };
-              this.setText("/history-branch-navigate");
-              return super.handleInput("\r");
-            }
-            return;
-          }
-          if (down && selected >= 0 && this.getCursor().line === this.getLines().length - 1 && ctx.isIdle()) {
-            entries[selected].text = this.getExpandedText();
+            if (selected >= 0) entries[selected].text = this.getExpandedText();
             const next = selected - 1;
             const target = next >= 0 ? entries[next] : originalLeaf ? { id: originalLeaf, text: draft } : undefined;
             if (target) {
