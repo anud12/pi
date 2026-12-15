@@ -117,6 +117,15 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 			key("enter");
 			await take((frame) => frame.active === null && visible("SAVED_SESSION_TRANSCRIPT")(frame));
 			assert.equal(runtime.session.sessionFile, saved.getSessionFile());
+
+			command("session");
+			const details = await take((frame) => visible("Session Information")(frame) && visible(`ID: ${saved.getSessionId()}`)(frame));
+			assert(visible("Name: Workspace Saved Fixture")(details));
+			assert(visible("Total messages: 1")(details));
+			key("end");
+			await take(visible("Estimated cost: $0.000"));
+			key("escape");
+			await take((frame) => frame.active === null && frame.focused === "editor");
 			command("quit");
 		})()]);
 		await hostDone;

@@ -239,6 +239,7 @@ struct App {
     dialogs: Vec<Dialog>,
     focus: Vec<String>,
     geometry: BTreeMap<String, Rect>,
+    screen: Rect,
     editor: Editor,
     history: Vec<String>,
     history_pos: Option<usize>,
@@ -694,21 +695,37 @@ fn draw_float(f: &mut Frame, s: &Surface, area: Rect, active: bool) -> Rect {
     paint(f, s, inner, active);
     inner
 }
-fn draw_dialog(f: &mut Frame, d: &Dialog, area: Rect, focused: bool) {
+fn dialog_rect(d: &Dialog, area: Rect) -> Rect {
     let h = match d.kind.as_str() {
+        "info" => 22,
         "select" => (d.options.len().min(14) + 2) as u16,
         "confirm" => 6,
         "editor" => 12,
         _ => 5,
     };
-    let popup = float_rect(
+    float_rect(
         &Surface {
-            width: Some(64),
+            width: Some(if d.kind == "info" { 82 } else { 64 }),
             height: Some(h),
             ..Default::default()
         },
         area,
-    );
+    )
+}
+
+fn report_paragraph(d: &Dialog) -> Paragraph<'static> {
+    Paragraph::new(text(&d.message)).wrap(Wrap { trim: false })
+}
+
+fn report_scroll_limit(d: &Dialog, inner: Rect) -> usize {
+    report_paragraph(d)
+        .line_count(inner.width)
+        .saturating_sub(inner.height.into())
+        .min(u16::MAX as usize)
+}
+
+fn draw_dialog(f: &mut Frame, d: &Dialog, area: Rect, focused: bool) {
+    let popup = dialog_rect(d, area);
     let countdown = d
         .deadline_ms
         .map(|deadline| {
@@ -719,7 +736,10 @@ fn draw_dialog(f: &mut Frame, d: &Dialog, area: Rect, focused: bool) {
             format!(" · {}s", deadline.saturating_sub(now).div_ceil(1000))
         })
         .unwrap_or_default();
-    let block = bordered(format!(" {}{} ", line(&d.title), countdown));
+    let mut block = bordered(format!(" {}{} ", line(&d.title), countdown));
+    if d.kind == "info" {
+        block = block.title_bottom(" ↑↓ / PgUp / PgDn scroll · Esc close ");
+    }
     let inner = block.inner(popup);
     f.render_widget(Clear, popup);
     f.render_widget(block, popup);
@@ -753,6 +773,10 @@ fn draw_dialog(f: &mut Frame, d: &Dialog, area: Rect, focused: bool) {
                     .wrap(Wrap { trim: true }),
                 inner,
             );
+        }
+        "info" => {
+            let scroll = d.selection.min(report_scroll_limit(d, inner)) as u16;
+            f.render_widget(report_paragraph(d).scroll((scroll, 0)), inner);
         }
         _ => render_editor(f, &d.editor, inner, focused, &d.placeholder),
     }
@@ -791,7 +815,17 @@ fn input(
     }
     if let Some(id) = focus {
         if let Some(dialog) = app.dialogs.iter_mut().find(|d| d.id == id) {
-            if let Event::Paste(value) = ev {
+            if let Event::Mouse(mouse) = ev {
+                if dialog.kind == "info" {
+                    let inner = bordered("").inner(dialog_rect(dialog, app.screen));
+                    let max = report_scroll_limit(dialog, inner);
+                    dialog.selection = match mouse.kind {
+                        MouseEventKind::ScrollUp => dialog.selection.min(max).saturating_sub(3),
+                        MouseEventKind::ScrollDown => dialog.selection.saturating_add(3).min(max),
+                        _ => dialog.selection,
+                    };
+                }
+            } else if let Event::Paste(value) = ev {
                 if matches!(dialog.kind.as_str(), "input" | "editor") {
                     dialog.editor.insert(&if dialog.kind == "input" {
                         line(&value)
@@ -808,6 +842,22 @@ fn input(
                     (_, KeyCode::Esc) => result = Some(json!({"cancelled":true})),
                     (_, KeyCode::Char('c')) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                         result = Some(json!({"cancelled":true}));
+                    }
+                    ("info", KeyCode::Enter) => result = Some(json!({})),
+                    ("info", code) => {
+                        let inner = bordered("").inner(dialog_rect(dialog, app.screen));
+                        let max = report_scroll_limit(dialog, inner);
+                        let page = inner.height.saturating_sub(1).max(1) as usize;
+                        let pos = dialog.selection.min(max);
+                        dialog.selection = match code {
+                            KeyCode::Up => pos.saturating_sub(1),
+                            KeyCode::Down => (pos + 1).min(max),
+                            KeyCode::PageUp => pos.saturating_sub(page),
+                            KeyCode::PageDown => (pos + page).min(max),
+                            KeyCode::Home => 0,
+                            KeyCode::End => max,
+                            _ => pos,
+                        };
                     }
                     ("select", KeyCode::Up) => {
                         dialog.selection = dialog.selection.saturating_sub(1)
@@ -1035,6 +1085,7 @@ fn test_key(key: &str) -> KeyEvent {
                 "escape" => KeyCode::Esc,
                 "up" => KeyCode::Up,
                 "down" => KeyCode::Down,
+                "end" => KeyCode::End,
                 "tab" => KeyCode::Tab,
                 _ => KeyCode::Null,
             },
@@ -1066,6 +1117,7 @@ fn run_loop<B: Backend>(
         }
         if dirty {
             let size = terminal.size()?;
+            app.screen = Rect::new(0, 0, size.width, size.height);
             let focused = app.active().or_else(|| {
                 app.surfaces
                     .iter()

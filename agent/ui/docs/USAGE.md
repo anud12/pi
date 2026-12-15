@@ -17,7 +17,7 @@ node ~/.pi/agent/ui/workspace.ts --extension ./my-extension.ts
 ## Navigate the screen
 
 - **Transcript:** renders messages incrementally. Page Up/Down and the wheel scroll by transcript rows from the bottom. Tool results show a short preview by default; `Ctrl+O` expands. Full text search, prompt jumps, and mouse text selection are not implemented yet.
-- **Session pane:** `F2` toggles the side pane, which shows path, branch, active model and thinking, context estimate when available, and message count. It hides when the screen is narrow. Panes aren't draggable or resizable independently yet.
+- **Session pane:** `F2` toggles the side pane, which shows path, branch, active model and thinking, context estimate when available, message and tool-call counts, total tokens, and estimated cost. It hides when the screen is narrow. Panes aren't draggable or resizable independently yet.
 - **Composer:** type or paste text. Left/Right moves by grapheme, Home/End goes to line boundaries, and Up/Down navigates command suggestions or in-memory history. `Shift+Enter` and `Ctrl+J` insert a newline. At present, Up/Down in the native composer doesn't provide stock Pi's visual-row cursor movement. The main draft is separate from dialog input. A custom editor such as `history-branch.ts` can take over the slot and provide its own behavior.
 - **Floating windows:** a focused dialog or extension overlay receives input before the composer. `Esc` cancels a native dialog; with an extension component, the component decides how to handle it. If two interactions overlap, closing the active one restores the previous one. Non-capturing overlays can display without taking focus.
 - **Notifications and status:** keyed statuses are shown together without one extension replacing another's slot. A notification appears in a separate notice line (latest wins). Above/below-editor widgets are separate sections. A custom footer replaces the default status row and can choose to include extension statuses itself.
@@ -31,7 +31,7 @@ Type a prompt and press Enter. Pi runs the regular prompt pipeline, including in
 | Command | Workspace behavior |
 |---|---|
 | `/model [provider/model]`, `/thinking [level]` | Direct match or native selector; no model credentials are collected by Rust. |
-| `/new`, `/resume`, `/name [name]`, `/session` | Start, resume, name, or show current session path/context. `/resume` opens Pi's stock searchable session picker inside the workspace. `Tab` toggles Current Folder / All; it uses the same session directories, filters, sorting, and rename/delete actions as stock Pi. |
+| `/new`, `/resume`, `/name [name]`, `/session` | Start, resume, or name a session. `/session` opens a scrollable report with the saved file and ID, model/context, message and tool counts, token and cache usage, and estimated cost. Press `Esc` or `Enter` to close it. `/resume` opens Pi's stock searchable session picker inside the workspace. `Tab` toggles Current Folder / All; it uses the same session directories, filters, sorting, and rename/delete actions as stock Pi. |
 | `/fork`, `/clone`, `/tree` | Fork from an earlier prompt, fork at current position, or navigate to an entry. Tree navigation is flattened and does not offer branch summarization UI. |
 | `/compact [instructions]` | Compact using the Pi session, with progress/status sent to the workspace. |
 | `/copy`, `/export [path]` | Use Pi's clipboard implementation for the last assistant text; export HTML via Pi. |

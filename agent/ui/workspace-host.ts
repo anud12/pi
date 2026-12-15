@@ -271,13 +271,45 @@ export class WorkspaceHost {
 	}
 	private context() {
 		const session = this.session;
-		const usage = session.getContextUsage();
+		const stats = session.getSessionStats();
 		const branch = this.footerData.getGitBranch();
 		this.link.send({ type: "context", lines: [
 			session.sessionManager.getCwd(), branch ? `Git: ${branch}` : "",
 			session.sessionName ? `Session: ${session.sessionName}` : "", session.model ? `${session.model.provider}/${session.model.id}` : "No model selected",
-			`Thinking: ${session.thinkingLevel}`, usage?.percent != null ? `Context: ${usage.percent.toFixed(1)}%` : "", `${session.messages.length} messages`,
+			`Thinking: ${session.thinkingLevel}`,
+			stats.contextUsage?.percent != null ? `Context: ${stats.contextUsage.percent.toFixed(1)}%` : "",
+			`${stats.totalMessages.toLocaleString()} messages · ${stats.toolCalls.toLocaleString()} tool calls`,
+			`${stats.tokens.total.toLocaleString()} tokens · $${stats.cost.toFixed(3)}`,
+			"/session for details",
 		].filter(Boolean) });
+	}
+	private sessionReport() {
+		const session = this.session;
+		const stats = session.getSessionStats();
+		const { input, output, cacheRead, cacheWrite, total } = stats.tokens;
+		const prompt = input + cacheRead + cacheWrite;
+		const usage = stats.contextUsage;
+		const format = (n: number) => n.toLocaleString();
+		return [
+			`Name: ${session.sessionName ?? "(unnamed)"}`,
+			`ID: ${stats.sessionId}`,
+			`File: ${stats.sessionFile ?? "In-memory (not saved)"}`,
+			`Directory: ${session.sessionManager.getCwd()}`,
+			`Model: ${session.model ? `${session.model.provider}/${session.model.id}` : "(not selected)"}`,
+			`Thinking: ${session.thinkingLevel}`,
+			`Context: ${usage?.tokens != null ? `${format(usage.tokens)} / ${format(usage.contextWindow)} tokens${usage.percent == null ? "" : ` (${usage.percent.toFixed(1)}%)`}` : "Unknown"}`,
+			"", "Messages",
+			`Total messages: ${format(stats.totalMessages)}`,
+			`User: ${format(stats.userMessages)} · Assistant: ${format(stats.assistantMessages)}`,
+			`Tools: ${format(stats.toolCalls)} calls · ${format(stats.toolResults)} results`,
+			"", "Tokens and cost",
+			`Input tokens: ${format(prompt)}`,
+			`Cache read: ${format(cacheRead)}${prompt > 0 ? ` (${(100 * cacheRead / prompt).toFixed(1)}% of input)` : ""}`,
+			`Cache written: ${format(cacheWrite)}`,
+			`Output tokens: ${format(output)}`,
+			`Total tokens: ${format(total)}`,
+			`Estimated cost: $${stats.cost.toFixed(3)}`,
+		].join("\n");
 	}
 	private subscribe(session: Session) {
 		return session.subscribe((event) => {
@@ -464,7 +496,11 @@ export class WorkspaceHost {
 				break;
 			}
 			case "name": if (args) session.setSessionName(args); else this.warn(session.sessionName ?? "This session is unnamed"); this.context(); break;
-			case "session": this.context(); this.warn(session.sessionFile ?? "In-memory session"); break;
+			case "session": {
+				this.context();
+				await this.ask({ kind: "info", title: "Session Information", message: this.sessionReport() });
+				break;
+			}
 			case "compact": await session.compact(args || undefined); this.snapshot(); break;
 			case "reload": await this.reload(); this.warn("Reloaded Pi resources"); break;
 			case "clone": {
