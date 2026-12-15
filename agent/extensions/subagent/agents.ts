@@ -53,6 +53,17 @@ export interface AgentDeclaration {
   * /configure-agent-current (see slots.ts).
   */
  slot?: string;
+ /**
+  * MCP servers the agent registers for its session. Each entry is an
+  * mcp.json-style server config plus a non-empty `permissions` array whose
+  * tool rules cover that server's tools (mcp__<name>__*).
+  */
+ mcp?: Record<string, AgentMcpDeclaration>;
+}
+
+/** An MCP server declaration: server config plus the permissions it needs. */
+export interface AgentMcpDeclaration extends Record<string, unknown> {
+ permissions: AgentPermission[];
 }
 
 import { createJiti } from "jiti";
@@ -96,6 +107,36 @@ export function validatePermissionPlaceholders(decl: AgentDeclaration): string |
  return null;
 }
 
+/**
+ * Validate an agent's mcp declarations: each entry needs a server config
+ * (command or url) and a non-empty permissions array whose tool rules cover
+ * that server's tools.
+ */
+export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
+ if (decl.mcp === undefined) return null;
+ if (typeof decl.mcp !== "object" || decl.mcp === null || Array.isArray(decl.mcp)) return "mcp must be an object keyed by server name";
+ for (const [name, entry] of Object.entries(decl.mcp)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) return `mcp server name ${JSON.stringify(name)} may contain only letters, digits, _ and -`;
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `mcp ${JSON.stringify(name)} must be an object`;
+  if (typeof entry.command !== "string" && typeof entry.url !== "string") return `mcp ${JSON.stringify(name)} needs a command or url`;
+  const rules = entry.permissions;
+  if (!Array.isArray(rules) || rules.length === 0) return `mcp ${JSON.stringify(name)} must declare a non-empty permissions array`;
+  const prefix = `mcp__${name}__`;
+  let covers = false;
+  for (const [i, rule] of rules.entries()) {
+   if (typeof rule !== "object" || rule === null) return `mcp ${JSON.stringify(name)} permissions[${i}] is not an object`;
+   if (!["tool", "command", "subagent"].includes(rule.kind as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid kind`;
+   if (!["allow", "deny", "ask"].includes(rule.action as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid action`;
+   if (rule.kind === "tool") {
+    if (typeof rule.tool === "string" && !rule.tool.startsWith(prefix)) return `mcp ${JSON.stringify(name)} permissions[${i}].tool must start with ${prefix}`;
+    if (rule.tool === undefined || rule.tool.startsWith(prefix)) covers = true;
+   }
+  }
+  if (!covers) return `mcp ${JSON.stringify(name)} permissions must include a tool rule covering its tools`;
+ }
+ return null;
+}
+
 /** Default config reader: saved values, falling back to each option's declared default. */
 function defaultConfigReader(agent: AgentConfig): AgentConfigReader {
  const values = loadAgentConfig(agent.name);
@@ -114,14 +155,15 @@ function defaultConfigReader(agent: AgentConfig): AgentConfigReader {
  */
 export function effectivePermissions(agent: AgentConfig, getConfig?: AgentConfigReader): AgentPermission[] {
  const resolve = getConfig ?? defaultConfigReader(agent);
+ const mcpRules = Object.values(agent.mcp ?? {}).flatMap((entry) => entry.permissions);
  if (agent.getPermissions) {
   try {
-   return agent.getPermissions(resolve) ?? [];
+   return [...(agent.getPermissions(resolve) ?? []), ...mcpRules];
   } catch {
-   return agent.permissions ?? [];
+   return [...(agent.permissions ?? []), ...mcpRules];
   }
  }
- const rules = agent.permissions ?? [];
+ const rules = [...(agent.permissions ?? []), ...mcpRules];
  return rules.map((rule) => {
   const out: Record<string, unknown> = { ...rule };
   for (const key of PLACEHOLDER_FIELDS) {
@@ -158,7 +200,7 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
  if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
   throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
  }
- const placeholderError = validatePermissionPlaceholders(agent);
+ const placeholderError = validatePermissionPlaceholders(agent) ?? validateMcpDeclarations(agent);
  if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
  if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
  embeddedNames.add(agent.name);
@@ -300,7 +342,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent) || /^\{\{[\w.-]+\}\}$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent (or {{option}} placeholder) and a positive integer on an allow rule`);
   }
  }
- const placeholderError = validatePermissionPlaceholders(decl as unknown as AgentDeclaration);
+ const placeholderError = validatePermissionPlaceholders(decl as unknown as AgentDeclaration) ?? validateMcpDeclarations(decl as unknown as AgentDeclaration);
  if (placeholderError) return fail(placeholderError);
  return decl as unknown as AgentDeclaration;
 }

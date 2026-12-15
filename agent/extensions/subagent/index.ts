@@ -6,6 +6,7 @@ import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { loadSlotBindings, slotsFromAgents } from "./slots.ts";
+import { syncAgentMcpServers } from "./mcp.ts";
 
 /** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
@@ -105,6 +106,16 @@ export default function (pi: ExtensionAPI) {
 	const authorize = createLocalTrust();
 	const getSelectedAgent = registerAgentSelector(pi, authorize);
 	registerPermissions(pi, getSelectedAgent);
+	// Agent-declared MCP servers follow the selected agent; delegated child
+	// processes register the servers of their delegated agent identity.
+	pi.on("session_start", () => {
+		const delegated = process.env.PI_PERMISSION_AGENT;
+		syncAgentMcpServers(
+			pi,
+			delegated ? embeddedAgents().find((agent) => agent.name === delegated) : getSelectedAgent(),
+		);
+	});
+	pi.on("before_agent_start", () => syncAgentMcpServers(pi, getSelectedAgent()));
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
 		if (event.toolName !== "subagent") return;
