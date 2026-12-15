@@ -275,7 +275,9 @@ export class WorkspaceHost {
 		const branch = this.footerData.getGitBranch();
 		this.link.send({ type: "context", lines: [
 			session.sessionManager.getCwd(), branch ? `Git: ${branch}` : "",
-			session.sessionName ? `Session: ${session.sessionName}` : "", session.model ? `${session.model.provider}/${session.model.id}` : "No model selected",
+			session.sessionName ? `Session: ${session.sessionName}` : "",
+			`Session ID: ${session.sessionManager.getSessionId()}`,
+			session.model ? `${session.model.provider}/${session.model.id}` : "No model selected",
 			`Thinking: ${session.thinkingLevel}`, usage?.percent != null ? `Context: ${usage.percent.toFixed(1)}%` : "", `${session.messages.length} messages`,
 		].filter(Boolean) });
 	}

@@ -117,6 +117,7 @@ test("real Pi session → Ratatui → unchanged extension dialog, float, inline 
 			key("enter");
 			await take((frame) => frame.active === null && visible("SAVED_SESSION_TRANSCRIPT")(frame));
 			assert.equal(runtime.session.sessionFile, saved.getSessionFile());
+			await take((frame) => visible("Session ID:")(frame) && visible(saved.getSessionId().slice(0, 12))(frame));
 			command("quit");
 		})()]);
 		await hostDone;
