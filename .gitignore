@@ -12,6 +12,7 @@
 # Allow UI rewrite source: protocol, bridge, ratatui frontend.
 /agent/ui/**
 !/agent/ui/*.ts
+!/agent/ui/PI-UI-REFERENCE.md
 !/agent/ui/protocol/
 !/agent/ui/protocol/*.ts
 !/agent/ui/frontend/
