@@ -22,11 +22,13 @@ use ratatui::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{hash_map::DefaultHasher, BTreeMap, HashMap},
+    fs::{File, OpenOptions},
+    hash::{Hash, Hasher},
     io::{self, BufRead, BufReader, Write},
     net::TcpStream,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -1082,6 +1084,27 @@ fn test_key(key: &str) -> KeyEvent {
     };
     KeyEvent::new(code, modifiers)
 }
+fn trace_frame(log: &mut File, frame: &ratatui::CompletedFrame<'_>) -> io::Result<()> {
+    let mut digest = DefaultHasher::new();
+    // Record a fingerprint of rendered text, not the text itself or keystrokes.
+    frame.area.hash(&mut digest);
+    for cell in &frame.buffer.content {
+        cell.symbol().hash(&mut digest);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    writeln!(
+        log,
+        "{} frame={} size={}x{} text={:016x}",
+        now.as_millis(),
+        frame.count,
+        frame.area.width,
+        frame.area.height,
+        digest.finish()
+    )
+}
+
 fn run_loop<B: Backend>(
     terminal: &mut Terminal<B>,
     out: &mut TcpStream,
@@ -1091,6 +1114,13 @@ fn run_loop<B: Backend>(
     let mut app = App {
         side: true,
         ..Default::default()
+    };
+    let mut trace = if test {
+        None
+    } else {
+        std::env::var_os("PI_UI_FRAME_TRACE")
+            .map(|path| OpenOptions::new().create(true).append(true).open(path))
+            .transpose()?
     };
     let mut cache = TranscriptCache::default();
     let mut entry_indices = HashMap::new();
@@ -1125,9 +1155,12 @@ fn run_loop<B: Backend>(
                 last_size = Some(size);
             }
             let mut layout = (BTreeMap::new(), 0);
-            terminal.draw(|f| {
+            let completed = terminal.draw(|f| {
                 layout = draw(f, &app, &mut cache);
             })?;
+            if let Some(log) = &mut trace {
+                trace_frame(log, &completed)?;
+            }
             let (geometry, max_scroll) = layout;
             app.scroll_back = app.scroll_back.min(max_scroll);
             for (id, rect) in &geometry {
