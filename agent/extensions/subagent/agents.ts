@@ -404,6 +404,32 @@ async function loadLocalAgents(dir: string, errors: string[]): Promise<AgentConf
   names.add(result.name);
   configs.push({ ...result, source: "project", filePath: entry });
  }
+ // YAML files at the package root add agents too; each may hold several
+ // "---" separated documents.
+ for (const name of fs.readdirSync(dir).sort()) {
+  if (!/\.(?:yaml|yml)$/.test(name)) continue;
+  const file = path.join(dir, name);
+  let documents: AgentDeclaration[];
+  try {
+   documents = loadAgentDocuments(file);
+  } catch (error) {
+   errors.push(`Failed to load ${file}: ${error instanceof Error ? error.message : String(error)}`);
+   continue;
+  }
+  for (let i = 0; i < documents.length; i++) {
+   const result = validateDeclaration(documents[i], file, i);
+   if (typeof result === "string") {
+    errors.push(result);
+    continue;
+   }
+   if (names.has(result.name)) {
+    errors.push(`Duplicate or reserved agent name ${JSON.stringify(result.name)} in ${file}`);
+    continue;
+   }
+   names.add(result.name);
+   configs.push({ ...result, source: "project", filePath: file });
+  }
+ }
  return errors.length ? [] : configs;
 }
 
