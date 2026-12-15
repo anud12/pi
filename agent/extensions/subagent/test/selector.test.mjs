@@ -11,7 +11,10 @@ const tempAgentDir = mkdtempSync(path.join(tmpdir(), "selector-status-"));
 process.env.PI_CODING_AGENT_DIR = tempAgentDir;
 after(() => rmSync(tempAgentDir, { recursive: true, force: true }));
 
-function harness() {
+function harness(available = [
+  { provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" },
+  { provider: "local-llama-thinking", id: "192.168.1.10_thinking", name: "Local Llama" },
+]) {
   const hooks = {};
   const commands = {};
   let tools = ["read", "bash", "write", "subagent"];
@@ -25,10 +28,9 @@ function harness() {
     setModel: async (next) => { model = next; return true; },
     setThinkingLevel: (next) => { thinking = next; },
   };
-  const available = [{ provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" }];
   const ctx = {
     cwd: ".", hasUI: true, isProjectTrusted: () => false,
-    modelRegistry: { getAvailable: () => available },
+    modelRegistry: { getAvailable: () => [...available] },
     ui: { notify() {}, setStatus() {}, select: async () => undefined },
   };
   const getSelected = registerAgentSelector(pi, async () => true);
@@ -41,8 +43,8 @@ test("blank is selected initially and restores tools after selecting another age
   await h.hooks.before_agent_start(initial);
   assert.match(initial.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
   await h.commands.agent("project-inspect", h.ctx);
-  assert.equal(h.getModel().id, "gpt-6-luna");
-  assert.equal(h.getThinking(), h.getSelected().model.split(":").at(-1));
+  assert.equal(h.getModel().id, "192.168.1.10_thinking");
+  assert.equal(h.getThinking(), undefined);
   assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(event);
@@ -54,12 +56,12 @@ test("blank is selected initially and restores tools after selecting another age
   assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
 });
 
-test("selecting a fast agent resolves the model and thinking level", async () => {
+test("selecting an agent resolves its configured model", async () => {
   const h = harness();
   await h.commands.agent("project-write", h.ctx);
   assert.equal(h.getSelected().name, "project-write");
-  assert.equal(h.getModel().id, "gpt-6-luna");
-  assert.equal(h.getThinking(), "low");
+  assert.equal(h.getModel().id, "192.168.1.10_thinking");
+  assert.equal(h.getThinking(), undefined);
 });
 
 test("reload restores the selected agent and original tools", async () => {
@@ -118,7 +120,7 @@ test("footer displays saved slots at startup and updates executor after configur
 });
 
 test("an unavailable model leaves the current agent and tools unchanged", async () => {
-  const h = harness();
+  const h = harness([]);
   await h.commands.agent("project-dispatch", h.ctx);
   assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };

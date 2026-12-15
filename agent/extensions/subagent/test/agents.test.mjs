@@ -36,7 +36,7 @@ test("blank permits all action kinds", async () => {
   assert.deepEqual(blank.permissions, [
     { kind: "tool", action: "allow" },
     { kind: "command", action: "allow" },
-    { kind: "subagent", action: "allow" },
+    { kind: "subagent", action: "allow", maxConcurrent: 20 },
   ]);
 });
 
@@ -53,7 +53,7 @@ for (const [dispatcherName, workerNames] of [
         ["dir", "ls", "pwd", "find", "grep"].map((command) => ({ kind: "command", tool: "bash", command, action: "allow" })));
     }
     for (const tool of dispatcherName === "project-dispatch" ? ["read", "grep", "find", "ls"] : ["read"]) {
-      for (const p of [".", "./**"]) {
+      for (const p of dispatcherName === "project-dispatch" ? [".", "./**, ~/.pi/**"] : [".", "./**"]) {
         assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === p && rule.action === "allow"));
       }
     }
@@ -75,7 +75,7 @@ test("project workers allow project and handoff paths and unrestricted commands"
     assert.equal(agent.tools, undefined);
     assert.equal(
       agent.model,
-      { "project-execute": "openai/gpt-6.1-terra:low", "project-inspect": "openai/gpt-6-luna:medium" }[name],
+      { "project-execute": "local-llama-thinking/192.168.1.10_thinking", "project-inspect": "local-llama-thinking/192.168.1.10_thinking" }[name],
       name,
     );
     for (const p of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {
@@ -84,7 +84,7 @@ test("project workers allow project and handoff paths and unrestricted commands"
     assert.ok(agent.permissions.some((rule) => rule.kind === "command" && rule.action === "allow" && rule.command === undefined));
     assert.ok(agent.permissions.some((rule) => rule.kind === "subagent" && rule.action === "deny" && rule.agent === undefined));
   }
-  assert.equal(agents.find((agent) => agent.name === "project-inspect").model, "openai/gpt-6-luna:medium");
+  assert.equal(agents.find((agent) => agent.name === "project-inspect").model, "local-llama-thinking/192.168.1.10_thinking");
 });
 
 test("project scope does not load embedded agent definitions", async () => {

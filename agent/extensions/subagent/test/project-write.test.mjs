@@ -6,9 +6,9 @@ const agents = embeddedAgents();
 const writer = agents.find((agent) => agent.name === "project-write");
 const dispatch = agents.find((agent) => agent.name === "project-dispatch");
 
-test("project-write is a narrowly scoped low-thinking file writer", () => {
+test("project-write is a narrowly scoped file writer", () => {
   assert.ok(writer);
-  assert.equal(writer.model, "openai/gpt-6-luna:low:fast");
+  assert.equal(writer.model, "local-llama-thinking/192.168.1.10_thinking");
   assert.deepEqual(writer.tools, ["read", "write", "edit"]);
   for (const tool of writer.tools) {
     for (const path of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {
