@@ -36,7 +36,7 @@ On Windows, run:
 python agent/ui/workspace-console.py
 ```
 
-This test attaches the unmodified managed CLI path to a ConPTY, gives the Rust process real console handles, types `/overlay-test`, observes the float, types `rust` and submits, observes the result, and types `/quit`. It uses a temporary working directory and agent directory, `--offline`, and an installed example extension. It does not need a model or network. A passing test is evidence for the tested physical path; it does not certify every terminal or key protocol.
+This test attaches the unmodified managed CLI path to a ConPTY, gives the Rust process real console handles, types `/overlay-test`, observes the float, types `rust` and submits, observes the result, and types `/quit`. It also opens a persisted fixture with `--continue`, renames it in Workspace, and verifies that stock Pi sees the change when continuing the same session. It uses a temporary working directory and agent directory, `--offline`, and an installed example extension. It does not need a model or network. A passing test is evidence for the tested physical path; it does not certify every terminal or key protocol.
 
 For user acceptance on a machine with a model configured:
 
