@@ -67,7 +67,7 @@ export interface AgentMcpDeclaration extends Record<string, unknown> {
 }
 
 import { createJiti } from "jiti";
-import { parse as parseYaml } from "yaml";
+import { parseAllDocuments } from "yaml";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -186,25 +186,35 @@ const agentsDir = fileURLToPath(new URL("./agents/", moduleUrl));
 const agentLoader = createJiti(moduleUrl, { interopDefault: false });
 const embedded: AgentConfig[] = [];
 const embeddedNames = new Set<string>();
+/** Load one agent file: a YAML file may hold several "---" separated agents. */
+export function loadAgentDocuments(file: string): AgentDeclaration[] {
+ if (/\.(?:yaml|yml)$/.test(file)) {
+  return parseAllDocuments(fs.readFileSync(file, "utf8"))
+   .map((doc) => doc.toJS())
+   .filter((doc) => doc !== null && doc !== undefined) as AgentDeclaration[];
+ }
+ return [unwrapModuleDefault(agentLoader(file))];
+}
+
 for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
  if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
  const file = path.join(agentsDir, entry.name);
- let agent: AgentDeclaration;
+ let documents: AgentDeclaration[];
  try {
-  agent = /\.(?:yaml|yml)$/.test(entry.name)
-   ? parseYaml(fs.readFileSync(file, "utf8")) as AgentDeclaration
-   : unwrapModuleDefault(agentLoader(file));
+  documents = loadAgentDocuments(file);
  } catch (error) {
   throw new Error(`Failed to load agent file ${file}: ${error instanceof Error ? error.message : String(error)}`);
  }
- if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
-  throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
+ for (const agent of documents) {
+  if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
+   throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
+  }
+  const placeholderError = validatePermissionPlaceholders(agent) ?? validateMcpDeclarations(agent);
+  if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
+  if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
+  embeddedNames.add(agent.name);
+  embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
  }
- const placeholderError = validatePermissionPlaceholders(agent) ?? validateMcpDeclarations(agent);
- if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
- if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
- embeddedNames.add(agent.name);
- embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
 }
 
 /** Synchronous access to the embedded (built-in) agents, for startup defaults. */

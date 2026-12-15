@@ -3,11 +3,10 @@ import { mkdtemp, mkdir, writeFile, rm, symlink, readFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createJiti } from "jiti";
-import { parse as parseYaml } from "yaml";
 import { test } from "node:test";
-import { discoverAgents, embeddedAgents } from "../agents.ts";
+import { discoverAgents, embeddedAgents, loadAgentDocuments } from "../agents.ts";
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
@@ -28,8 +27,9 @@ test("every agent file is discovered by its declared name", () => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
     const file = path.join(dir, entry.name);
-    const declaration = /\.(?:yaml|yml)$/.test(entry.name) ? parseYaml(readFileSync(file, "utf8")) : load(file).default;
-    assert.ok(discovered.some((agent) => agent.name === declaration.name), entry.name);
+    for (const declaration of loadAgentDocuments(file)) {
+      assert.ok(discovered.some((agent) => agent.name === declaration.name), entry.name);
+    }
   }
 });
 
@@ -88,6 +88,27 @@ test("project workers allow project and handoff paths and unrestricted commands"
     assert.ok(agent.permissions.some((rule) => rule.kind === "subagent" && rule.action === "deny" && rule.agent === undefined));
   }
   assert.equal(agents.find((agent) => agent.name === "project-inspect").model, "local-llama-thinking/192.168.1.10_thinking");
+});
+
+test("a yaml file may hold several agents separated by --- documents", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-agents-multi-"));
+  const file = path.join(dir, "multi.yaml");
+  writeFileSync(
+    file,
+    [
+      "name: multi-a",
+      "description: first",
+      "systemPrompt: a",
+      "---",
+      "name: multi-b",
+      "description: second",
+      "systemPrompt: b",
+      "",
+    ].join("\n"),
+  );
+  const documents = loadAgentDocuments(file);
+  assert.deepEqual(documents.map((doc) => doc.name), ["multi-a", "multi-b"]);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("project scope does not load embedded agent definitions", async () => {

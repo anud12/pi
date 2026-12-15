@@ -20,7 +20,7 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view. Child extension UI prompts are cancelled rather than implicitly approved.
 - `test/`: checks for the embedded definitions. Run `npm test` (Node.js 22.18 or newer).
 
-To add an agent, create a file in `agents/`: either a TypeScript module that default-exports an `AgentDeclaration`, or a YAML file with the same fields (`name`, `description`, `systemPrompt`, `model`, `tools`, `permissions`, `configOptions`, `slot`). YAML files are discovered automatically from the directory.
+To add an agent, create a file in `agents/`: either a TypeScript module that default-exports an `AgentDeclaration`, or a YAML file with the same fields (`name`, `description`, `systemPrompt`, `model`, `tools`, `permissions`, `configOptions`, `slot`). YAML files are discovered automatically from the directory. A YAML file may hold several agents separated by `---` documents; each document is loaded as its own agent.
 
 ## Agents
 
