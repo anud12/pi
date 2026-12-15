@@ -43,7 +43,9 @@ Set `PI_UI_BINARY` to choose the build under test. Compare the same build profil
 
 ## Known issue: intermittent UI flicker
 
-Workspace sometimes flickers in live use. The trigger and cause are not confirmed; the typing benchmark and headless snapshots don't measure physical terminal paint, and a passing ConPTY smoke test doesn't rule it out. When investigating or porting, record the terminal, build, and action that triggered it. Compare idle frames, fast typing, streaming output, resize, and opening or closing overlays. Check whether a visible flash comes from an intermediate clear, a separate cursor update, or a full repaint rather than assuming it shares the typing-lag root cause.
+The reported symptom is an occasional one-line jump, not necessarily a flash from the terminal. One layout jump was reproduced in the native composer: after a newline, the editor painted the empty row but the layout used Rust `str::lines()`, which omits a trailing empty line. The first character on that row then stole one row from the transcript. The layout now counts that row as soon as the newline is inserted, matching the editor; a regression test checks that typing on the new row doesn't move the transcript.
+
+This may not explain jumps in other situations. Completion menus, editor growth and widget insertion can all change the available transcript height. If a jump persists, record where it occurs (prompt, transcript, or whole terminal), which editor is active, and what action preceded it. Compare frame geometry before looking for a terminal paint problem: the headless snapshots can detect layout shifts but not physical flicker.
 
 ## Compatibility quirks that matter when porting
 

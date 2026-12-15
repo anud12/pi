@@ -505,7 +505,8 @@ fn draw(f: &mut Frame, app: &App, cache: &mut TranscriptCache) -> (BTreeMap<Stri
     let editor_height = if let Some(s) = compose {
         (s.rows.len() as u16).clamp(3, (area.height / 2).max(3))
     } else {
-        (app.editor.text.lines().count() as u16 + 2).clamp(3, 10)
+        // Match the native renderer: a trailing newline already creates an empty editable row.
+        (app.editor.text.split('\n').take(8).count() as u16 + 2).clamp(3, 10)
     };
     let parts = Layout::vertical([
         Constraint::Length(region_height("header")),
@@ -1398,6 +1399,32 @@ pub fn run(test: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_on_a_new_prompt_line_does_not_move_the_transcript() -> io::Result<()> {
+        let mut terminal = Terminal::new(TestBackend::new(100, 36))?;
+        let mut cache = TranscriptCache::default();
+        let mut app = App::default();
+        let mut prompt_row = |text: &str| -> io::Result<u16> {
+            app.editor.set(text.to_owned());
+            terminal.draw(|f| {
+                draw(f, &app, &mut cache);
+            })?;
+            let buffer = terminal.backend().buffer();
+            Ok((0..36)
+                .find(|&y| buffer[(2, y)].symbol() == "P")
+                .expect("Prompt title"))
+        };
+        let before_newline = prompt_row("first line")?;
+        let after_newline = prompt_row("first line\n")?;
+        let after_typing = prompt_row("first line\ns")?;
+        assert_eq!(
+            after_newline, after_typing,
+            "typing must not resize an existing line"
+        );
+        assert_eq!(before_newline - after_newline, 1);
+        Ok(())
+    }
 
     #[test]
     fn transcript_scrollbar_tracks_the_viewport_and_stays_on_the_border() -> io::Result<()> {
