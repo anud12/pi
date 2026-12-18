@@ -35,7 +35,6 @@ export type AgentConfigReader = (id: string) => AgentConfigValue | undefined;
 export interface AgentDeclaration {
  name: string;
  description: string;
- tools?: string[];
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
@@ -53,12 +52,36 @@ export interface AgentDeclaration {
   * /configure-agent-current (see slots.ts).
   */
  slot?: string;
+ /** Opt in to forwarding new live messages to this global Side Agent profile. */
+ sideAgent?: string;
  /**
   * MCP servers the agent registers for its session. Each entry is an
   * mcp.json-style server config plus a non-empty `permissions` array whose
   * tool rules cover that server's tools (mcp__<name>__*).
   */
  mcp?: Record<string, AgentMcpDeclaration>;
+}
+
+/**
+ * Tool names an agent's permission rules grant. Returns null when a rule
+ * allows all tools (a tool or command rule without a tool name), so callers
+ * fall back to their full tool set. Wildcard tool entries (such as
+ * mcp__<server>__*) are skipped: MCP tools are handled by server prefixes.
+ * Deny rules never grant a tool.
+ */
+export function toolsFromPermissions(rules: AgentPermission[]): string[] | null {
+ const tools = new Set<string>();
+ for (const rule of rules) {
+  if (rule.action === "deny") continue;
+  if (rule.kind === "tool" || rule.kind === "command") {
+   if (rule.tool === undefined) return null;
+   if (rule.tool.includes("*")) continue;
+   tools.add(rule.tool);
+  } else if (rule.kind === "subagent") {
+   tools.add("subagent");
+  }
+ }
+ return [...tools];
 }
 
 /** An MCP server declaration: server config plus the permissions it needs. */
@@ -74,6 +97,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAliasResolver } from "./jiti-resolver.mjs";
 import * as localApi from "./local-api.ts";
 import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
+import { SIDE_NAME } from "./side-nav.ts";
 
 export type AgentScope = "user" | "project" | "both";
 export interface AgentConfig extends AgentDeclaration {
@@ -97,7 +121,7 @@ export function validatePermissionPlaceholders(decl: AgentDeclaration): string |
  const ids = new Set((decl.configOptions ?? []).map((option) => option.id));
  for (const [i, rule] of (decl.permissions ?? []).entries()) {
   for (const key of PLACEHOLDER_FIELDS) {
-   const value = (rule as Record<string, unknown>)[key];
+   const value = rule[key];
    if (typeof value !== "string") continue;
    for (const match of value.matchAll(PERMISSION_PLACEHOLDER)) {
     if (!ids.has(match[1])) return `permissions[${i}].${key} references unknown config option {{${match[1]}}}`;
@@ -209,6 +233,12 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
   if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
    throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
   }
+  if (agent.sideAgent !== undefined && (typeof agent.sideAgent !== "string" || !SIDE_NAME.test(agent.sideAgent))) {
+   throw new Error(`Invalid agent declaration in ${file}: sideAgent must be a valid global profile name`);
+  }
+  if ("tools" in agent) {
+   throw new Error(`Invalid agent declaration in ${file}: tools has been removed; the tool set is derived from the permissions rules`);
+  }
   const placeholderError = validatePermissionPlaceholders(agent) ?? validateMcpDeclarations(agent);
   if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
   if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
@@ -313,7 +343,8 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (typeof decl.systemPrompt !== "string" || !decl.systemPrompt.trim()) return fail("systemPrompt must be a non-empty string");
  if (decl.getPermissions !== undefined && typeof decl.getPermissions !== "function") return fail("getPermissions must be a function");
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
- if (decl.tools !== undefined && (!Array.isArray(decl.tools) || decl.tools.some((t) => typeof t !== "string" || !t.trim()))) return fail("tools must be an array of non-empty strings");
+ if ("tools" in decl) return fail("tools has been removed; the tool set is derived from the permissions rules");
+ if (decl.sideAgent !== undefined && (typeof decl.sideAgent !== "string" || !SIDE_NAME.test(decl.sideAgent))) return fail("sideAgent must be a valid global profile name");
  if (decl.slot !== undefined) {
   if (typeof decl.slot !== "string" || !/^\w[\w.-]*$/.test(decl.slot)) return fail(`slot must be a non-empty string of word characters (got ${JSON.stringify(decl.slot)})`);
   if (decl.slot === decl.name) return fail("slot must differ from the agent name");

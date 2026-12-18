@@ -31,7 +31,6 @@ export interface AgentConfigOption {
 export interface AgentDeclaration {
   name: string;
   description: string;
-  tools?: string[];
   model?: string;
   systemPrompt: string;
   permissions?: AgentPermission[];
@@ -43,6 +42,8 @@ export interface AgentDeclaration {
    * /configure-agent-current.
    */
   slot?: string;
+  /** Opt in to forwarding new live messages to a global Side Agent profile. */
+  sideAgent?: string;
   /**
    * Resolves the effective permission rules from the agent's current
    * configuration. Only meaningful for embedded agents; project-local

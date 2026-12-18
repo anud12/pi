@@ -8,8 +8,13 @@
     "test": "node --experimental-strip-types --test test/*.test.mjs"
   },
   "dependencies": {
+    "cron-parser": "^5.6.1",
     "jiti": "^2.7.0",
+    "proper-lockfile": "^4.1.2",
     "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/proper-lockfile": "^4.1.4"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

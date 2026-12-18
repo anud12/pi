@@ -20,7 +20,6 @@ export type { AgentConfigValues };
  *       description: "Review diffs in this repository",
  *       model: "openai/gpt-6.1-terra:low",
  *       systemPrompt: "You review code in this repo...",
- *       tools: ["read", "bash", "grep"],
  *       permissions: [
  *         { kind: "tool", tool: "read", path: ".", action: "allow" },
  *       ],

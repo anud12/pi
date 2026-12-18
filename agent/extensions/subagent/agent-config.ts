@@ -52,6 +52,17 @@ export function saveAgentConfig(name: string, values: AgentConfigValues): boolea
 	}
 }
 
+/** Render the agent's prompt using the session selector's saved option substitutions. */
+export function renderAgentSystemPrompt(agent: AgentConfig): string {
+	const values = loadAgentConfig(agent.name);
+	let prompt = agent.systemPrompt;
+	for (const option of agent.configOptions ?? []) {
+		const value = values[option.id];
+		if (typeof value === "string" && value.trim()) prompt = prompt.split(`{{${option.id}}}`).join(value);
+	}
+	return prompt;
+}
+
 /** Validate a value against an option's type; undefined when it does not fit. */
 export function validateConfigValue(option: AgentConfigOption, value: unknown): AgentConfigValue | undefined {
 	if (option.type === "boolean") return typeof value === "boolean" ? value : undefined;

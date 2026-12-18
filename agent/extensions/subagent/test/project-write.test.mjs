@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { embeddedAgents, effectivePermissions } from "../agents.ts";
+import { embeddedAgents, effectivePermissions, toolsFromPermissions } from "../agents.ts";
 
 const agents = embeddedAgents();
 const writer = agents.find((agent) => agent.name === "project-write");
@@ -9,8 +9,9 @@ const dispatch = agents.find((agent) => agent.name === "project-dispatch");
 test("project-write is a narrowly scoped file writer", () => {
   assert.ok(writer);
   assert.equal(writer.model, "local-llama-thinking/192.168.1.10_thinking");
-  assert.deepEqual(writer.tools, ["read", "write", "edit"]);
-  for (const tool of writer.tools) {
+  const writerTools = toolsFromPermissions(effectivePermissions(writer));
+  assert.deepEqual(writerTools, ["read", "write", "edit"]);
+  for (const tool of writerTools) {
     for (const path of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {
       assert.ok(writer.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === path && rule.action === "allow"));
     }

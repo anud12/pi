@@ -1,17 +1,21 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { discoverAgents, embeddedAgents, type AgentConfig, type AgentDiscoveryResult } from "./agents.ts";
-import { getConfigValue, loadAgentConfig, saveAgentConfig, type AgentConfigValues } from "./agent-config.ts";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { discoverAgents, embeddedAgents, effectivePermissions, toolsFromPermissions, type AgentConfig, type AgentDiscoveryResult } from "./agents.ts";
+import { getConfigValue, loadAgentConfig, renderAgentSystemPrompt, saveAgentConfig, type AgentConfigValues } from "./agent-config.ts";
 import { loadSlotBindings, resolveAgentName, saveSlotBinding } from "./slots.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 import { parseModelSpec } from "./model-spec.ts";
+import { takeSideReturn } from "./side-nav.ts";
 
 type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
-type CommandContext = Parameters<CommandHandler>[1];
 
 const RELOAD_STATE = Symbol.for("personal-pi-subagents.selector.reload");
 
-export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthorizer): () => AgentConfig | undefined {
+export function registerAgentSelector(
+	pi: ExtensionAPI,
+	authorize: LocalAuthorizer,
+	onSelect?: (agent: AgentConfig, ctx: ExtensionContext) => Promise<void>,
+): () => AgentConfig | undefined {
 	// Delegated processes already receive their own prompt and permission identity.
 	let selected: AgentConfig | undefined = process.env.PI_PERMISSION_AGENT
 		? undefined
@@ -19,7 +23,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 	let originalTools: string[] | undefined;
 
 	// Discovery with project-local approval; shared by /agent and /configure-agent-current.
-	const discoverWithApproval = async (ctx: CommandContext): Promise<AgentDiscoveryResult> => {
+	const discoverWithApproval = async (ctx: ExtensionContext): Promise<AgentDiscoveryResult> => {
 		let allowed = false;
 		const local = await discoverAgents(ctx.cwd, "user");
 		if (local.projectAgentsDir) {
@@ -40,7 +44,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 		return discovery;
 	};
 
-	const applyToSession = async (agent: AgentConfig, ctx: CommandContext): Promise<boolean> => {
+	const applyToSession = async (agent: AgentConfig, ctx: ExtensionContext): Promise<boolean> => {
 		if (agent.model) {
 			const { provider, reference, thinking } = parseModelSpec(agent.model);
 			const model = ctx.modelRegistry
@@ -53,7 +57,8 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 			if (thinking) pi.setThinkingLevel(thinking as ThinkingLevel);
 		}
 		originalTools ??= pi.getActiveTools();
-		pi.setActiveTools(agent.tools ?? originalTools);
+		// The tool set is derived from the agent's effective permission rules.
+		pi.setActiveTools(toolsFromPermissions(effectivePermissions(agent)) ?? originalTools);
 		selected = agent;
 		ctx.ui.setStatus("selected-agent", `agent: ${agent.name}`);
 		ctx.ui.notify(`Selected agent: ${agent.name}`, "info");
@@ -63,7 +68,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 	// Keep footer updates independent of project-code discovery: saved bindings
 	// can be displayed safely on startup without prompting for project trust.
 	let knownAgents = embeddedAgents();
-	const refreshSlotsStatus = (ctx: CommandContext, discovery?: AgentDiscoveryResult) => {
+	const refreshSlotsStatus = (ctx: ExtensionContext, discovery?: AgentDiscoveryResult) => {
 		if (discovery) knownAgents = discovery.agents;
 		const bindings = loadSlotBindings();
 		const slots = new Set(Object.keys(bindings));
@@ -78,20 +83,6 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 			items.push(`${option.id}: ${value ?? "(unset)"}`);
 		}
 		ctx.ui.setStatus("agent-slots", items.length ? items.join(" · ") : undefined);
-	};
-
-	// The session system-prompt section for the selected agent: the prompt with
-	// any {{option}} placeholders substituted from its current configuration.
-	const agentSystemPrompt = (agent: AgentConfig): string => {
-		const options = agent.configOptions ?? [];
-		const values = loadAgentConfig(agent.name);
-		let prompt = agent.systemPrompt;
-		for (const option of options) {
-			const value = values[option.id];
-			if (typeof value !== "string" || !value.trim()) continue;
-			prompt = prompt.split(`{{${option.id}}}`).join(value);
-		}
-		return prompt;
 	};
 
 	const configureAgent: CommandHandler = async (_args, ctx) => {
@@ -182,7 +173,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 		}
 	};
 
-	const selectAgent: CommandHandler = async (args, ctx) => {
+	const selectAgent = async (args: string, ctx: ExtensionContext) => {
 		const requested = args.trim();
 		const discovery = await discoverWithApproval(ctx);
 		const agents = discovery.agents;
@@ -208,6 +199,7 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 		}
 		if (!(await applyToSession(agent, ctx))) return;
 		refreshSlotsStatus(ctx, discovery);
+		await onSelect?.(agent, ctx);
 	};
 
 	pi.on("session_shutdown", async (event) => {
@@ -230,12 +222,16 @@ export function registerAgentSelector(pi: ExtensionAPI, authorize: LocalAuthoriz
 					"warning",
 				);
 		}
+		if (event.reason === "resume" && !process.env.PI_PERMISSION_AGENT) {
+			const returning = takeSideReturn(event.previousSessionFile, ctx.sessionManager.getSessionFile());
+			if (returning) await selectAgent(returning, ctx);
+		}
 		if (selected) ctx.ui.setStatus("selected-agent", `agent: ${selected.name}`);
 		refreshSlotsStatus(ctx);
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		if (selected) event.systemPromptOptions.sections.selected_agent = agentSystemPrompt(selected);
+		if (selected) event.systemPromptOptions.sections.selected_agent = renderAgentSystemPrompt(selected);
 		else delete event.systemPromptOptions.sections.selected_agent;
 	});
 

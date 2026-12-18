@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions } from "./agents.ts";
+import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, toolsFromPermissions } from "./agents.ts";
 import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 import { resolveAgentName } from "./slots.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
@@ -174,7 +174,12 @@ export async function runSingleAgent(
 	if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {
 		args.push("--thinking", dispatchDefaults.thinkingLevel);
 	}
-	if (agent.tools && agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+	// The tool set is derived from the agent's effective permission rules.
+	const derivedTools = toolsFromPermissions(effectivePermissions(agent));
+	if (derivedTools) {
+	 if (derivedTools.length > 0) args.push("--tools", derivedTools.join(","));
+	 else args.push("--exclude-tools", "*");
+	}
 
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;

@@ -12,7 +12,6 @@ export default [
     name: "local-reviewer",
     description: "Review changes in this project",
     systemPrompt: "Review the requested changes. Report concrete findings and risks; do not edit files.",
-    tools: ["read"],
     permissions: readPermissions,
   }),
 ];

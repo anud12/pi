@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
 
 /** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
@@ -84,10 +84,10 @@ function decision(request: Request, root: string, rules: AgentPermission[]): Rul
   return action;
 }
 
-export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: () => AgentConfig | undefined): void {
-  async function permitted(request: Request, root: string, ctx: { hasUI: boolean; ui: { confirm: (title: string, message: string) => Promise<boolean> } }): Promise<boolean> {
+export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: ExtensionContext) => AgentConfig | undefined): void {
+  async function permitted(request: Request, root: string, ctx: ExtensionContext): Promise<boolean> {
     try {
-      const selected = getSelectedAgent();
+      const selected = getSelectedAgent(ctx);
       const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
       const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
       const rules = selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createJiti } from "jiti";
 import { test } from "node:test";
-import { discoverAgents, embeddedAgents, loadAgentDocuments } from "../agents.ts";
+import { discoverAgents, effectivePermissions, embeddedAgents, loadAgentDocuments, toolsFromPermissions } from "../agents.ts";
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
@@ -49,7 +49,7 @@ for (const [dispatcherName, workerNames] of [
     const dispatcher = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === dispatcherName);
     const tools = ["read", "grep", "find", "ls", "write"];
     assert.equal(dispatcher.model, "local-llama-thinking/192.168.1.10_thinking", dispatcherName);
-    assert.deepEqual(dispatcher.tools, [...tools, ...(dispatcherName === "project-dispatch" ? ["bash"] : []), "subagent"]);
+    assert.deepEqual(toolsFromPermissions(effectivePermissions(dispatcher)), [...(dispatcherName === "project-dispatch" ? ["bash"] : []), ...tools, "subagent"]);
     if (dispatcherName === "project-dispatch") {
       assert.deepEqual(dispatcher.permissions.filter((rule) => rule.kind === "command"),
         ["dir", "ls", "pwd", "find", "grep"].map((command) => ({ kind: "command", tool: "bash", command, action: "allow" })));
@@ -75,7 +75,7 @@ test("project workers allow project and handoff paths and unrestricted commands"
   const agents = (await discoverAgents(".", "user")).agents;
   for (const name of ["project-execute", "project-inspect"]) {
     const agent = agents.find((item) => item.name === name);
-    assert.equal(agent.tools, undefined);
+    assert.equal(toolsFromPermissions(effectivePermissions(agent)), null);
     assert.equal(
       agent.model,
       { "project-execute": "local-llama-thinking/192.168.1.10_thinking", "project-inspect": "local-llama-thinking/192.168.1.10_thinking" }[name],
@@ -137,7 +137,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
       "import { agent } from \"@acriha/pi-local\";",
       "export default function () {",
       "  return [",
-      "    agent({ name: \"reviewer\", description: \"Reviews diffs\", systemPrompt: \"You review code.\", tools: [\"read\", \"bash\"], permissions: [{ kind: \"tool\", tool: \"read\", path: \".\", action: \"allow\" }] }),",
+      "    agent({ name: \"reviewer\", description: \"Reviews diffs\", systemPrompt: \"You review code.\", permissions: [{ kind: \"tool\", tool: \"read\", path: \".\", action: \"allow\" }] })",
       "  ];",
       "}",
     ].join("\n"),
@@ -153,7 +153,7 @@ test("discovers agents from a .pi_local package using the declaration API", asyn
     assert.ok(reviewer);
     assert.equal(reviewer.source, "project");
     assert.equal(reviewer.description, "Reviews diffs");
-    assert.equal(reviewer.tools?.length, 2);
+    assert.deepEqual(toolsFromPermissions(effectivePermissions(reviewer)), ["read"]);
     assert.equal(both.agents.length, embeddedAgents().length + 1);
     assert.equal(both.errors.length, 0);
   } finally {
