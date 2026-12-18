@@ -32,8 +32,10 @@ async function describe(page: Page, locator: ReturnType<Page["locator"]>): Promi
 	}
 }
 
+type Capability = "navigate" | "view" | "click";
+
 type BrowserParameters = {
-	action: "navigate" | "view" | "click";
+	actions: Capability[];
 	url?: string;
 	maxLength?: number;
 	selector?: string;
@@ -116,16 +118,21 @@ async function click(params: BrowserParameters) {
 	});
 }
 
+const runStep = (capability: Capability, params: BrowserParameters) =>
+	capability === "navigate" ? navigate(params)
+		: capability === "view" ? view(params)
+			: click(params);
+
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "browser",
 		label: "Browser",
 		description:
-			"Stateful headless browser with capabilities: navigate (open a URL and report title/final URL), view (return the current page HTML), click (click by CSS selector, visible text, or viewport coordinates; the imaginary pointer moves with human-like motion first). Page state, cookies, and pointer position persist across calls.",
+			"Stateful headless browser. Run an ordered array of capabilities in one call: navigate (open a URL and report title/final URL), view (return the current page HTML), click (click by CSS selector, visible text, or viewport coordinates; the imaginary pointer moves with human-like motion first). Parameters apply to the matching steps. Page state, cookies, and pointer position persist across calls.",
 		parameters: Type.Object({
-			action: Type.Union(
-				[Type.Literal("navigate"), Type.Literal("view"), Type.Literal("click")],
-				{ description: "Capability to run: navigate, view, or click" },
+			actions: Type.Array(
+				Type.Union([Type.Literal("navigate"), Type.Literal("view"), Type.Literal("click")]),
+				{ description: "Capabilities to run in order, e.g. [\"navigate\", \"view\", \"click\"]" },
 			),
 			url: Type.Optional(Type.String({ description: "navigate: URL to open, including scheme (https://...)" })),
 			maxLength: Type.Optional(Type.Number({ description: "view: maximum characters of HTML to return (default 40000)" })),
@@ -135,12 +142,20 @@ export default function (pi: ExtensionAPI) {
 			y: Type.Optional(Type.Number({ description: "click: viewport y coordinate" })),
 		}),
 		async execute(_toolCallId, params: BrowserParameters) {
-			switch (params.action) {
-				case "navigate": return navigate(params);
-				case "view": return view(params);
-				case "click": return click(params);
-				default: return error(`unknown capability "${String(params.action)}" (expected navigate, view, or click)`);
+			const actions = params.actions;
+			if (!Array.isArray(actions) || actions.length === 0) return error("actions is required and must be a non-empty array of navigate, view, or click");
+			const steps: unknown[] = [];
+			const blocks: string[] = [];
+			for (const [index, capability] of actions.entries()) {
+				if (!["navigate", "view", "click"].includes(capability))
+					return { content: text(`browser error: unknown capability "${String(capability)}" at actions[${index}] (expected navigate, view, or click)`), details: { error: true, steps } };
+				const step = await runStep(capability, params);
+				steps.push(step.details);
+				const label = `[${index + 1}/${actions.length} ${capability}]`;
+				blocks.push(label, ...step.content.map((block) => (block as { text: string }).text));
+				if (step.details && (step.details as { error?: boolean }).error) break;
 			}
+			return { content: text(blocks.join("\n")), details: { steps } };
 		},
 	});
 

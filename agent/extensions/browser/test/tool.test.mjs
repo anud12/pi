@@ -18,15 +18,15 @@ function harness() {
 const result = (tool, params) => tool.execute("call-1", params);
 const body = (out) => out.content.map((block) => block.text).join("\n");
 
-test("the browser tool exposes navigate, view, and click capabilities", async (t) => {
+test("the browser tool runs an ordered array of required capabilities", async (t) => {
 	const { tools, hooks } = harness();
 	assert.deepEqual(Object.keys(tools), ["browser"]);
 	const tool = tools.browser;
 	assert.equal(tool.name, "browser");
-	// The action parameter is an enum of the capabilities.
-	const actionSchema = tool.parameters.properties.action;
-	const literals = actionSchema.anyOf.map((entry) => entry.const);
-	assert.deepEqual(literals.sort(), ["click", "navigate", "view"]);
+	// actions is a required array of the capability literals.
+	const actions = tool.parameters.properties.actions;
+	assert.equal(actions.type, "array");
+	assert.deepEqual(actions.items.anyOf.map((entry) => entry.const).sort(), ["click", "navigate", "view"]);
 	assert.equal(typeof hooks.session_shutdown, "function");
 
 	const server = createServer((req, res) => {
@@ -48,32 +48,40 @@ test("the browser tool exposes navigate, view, and click capabilities", async (t
 	});
 	const base = `http://127.0.0.1:${server.address().port}`;
 
-	// navigate
-	const first = await result(tool, { action: "navigate", url: `${base}/` });
-	assert.match(body(first), /Navigated to/);
+	// A single navigate + view sequence in one call.
+	const first = await result(tool, { actions: ["navigate", "view"], url: `${base}/`, maxLength: 5_000 });
+	assert.match(body(first), /\[1\/2 navigate\]/);
 	assert.match(body(first), /Title: Start/);
+	assert.match(body(first), /\[2\/2 view\]/);
+	assert.match(body(first), /Go next/);
+	assert.deepEqual(first.details.steps.map((step) => step.action), ["navigate", "view"]);
 
-	// view
-	const html = await result(tool, { action: "view", maxLength: 5_000 });
-	assert.match(body(html), /Go next/);
-	assert.equal(html.details.truncated, false);
-
-	// click navigates and keeps state
-	const clicked = await result(tool, { action: "click", selector: "#link" });
+	// Click continues in the same stateful browser.
+	const clicked = await result(tool, { actions: ["click"], selector: "#link" });
+	assert.match(body(clicked), /\[1\/1 click\]/);
 	assert.match(body(clicked), /Clicked <a> "Go next"/);
-	assert.equal(clicked.details.url, `${base}/next`);
+	assert.equal(clicked.details.steps[0].url, `${base}/next`);
 
-	// statefulness: view still shows the clicked page
-	const after = await result(tool, { action: "view" });
+	// Statefulness: view still shows the clicked page.
+	const after = await result(tool, { actions: ["view"] });
 	assert.match(body(after), /arrived/);
 
-	// capability validation
-	const missing = await result(tool, { action: "navigate" });
-	assert.match(body(missing), /browser error: navigate requires a url/);
-	const unknown = await result(tool, { action: "teleport" });
-	assert.match(body(unknown), /unknown capability "teleport"/);
-	const noTarget = await result(tool, { action: "click" });
-	assert.match(body(noTarget), /browser error: click requires selector, text, or x and y/);
+	// Validation: actions is required and non-empty.
+	const missing = await result(tool, {});
+	assert.match(body(missing), /actions is required and must be a non-empty array/);
+	const empty = await result(tool, { actions: [] });
+	assert.match(body(empty), /actions is required and must be a non-empty array/);
+
+	// Unknown capability stops the sequence with partial results.
+	const unknown = await result(tool, { actions: ["view", "teleport"] });
+	assert.match(body(unknown), /unknown capability "teleport" at actions\[1\]/);
+	assert.equal(unknown.details.error, true);
+
+	// A failing step stops the sequence.
+	const failed = await result(tool, { actions: ["navigate", "view"], url: "http://127.0.0.1:1/" });
+	assert.match(body(failed), /browser error: navigate/);
+	assert.equal(failed.details.steps.length, 1);
+	assert.equal(failed.details.steps[0].error, true);
 
 	await hooks.session_shutdown({ reason: "quit" });
 });
