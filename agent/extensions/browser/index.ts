@@ -1,12 +1,13 @@
 /**
- * Stateful headless browser tools for Pi.
+ * Stateful headless browser tool for Pi.
  *
- * - browser_navigate: open a URL in the session's persistent browser
- * - browser_view: return the current page's HTML
- * - browser_click: click an element with an imaginary pointer that moves
- *   along a noisy human-like path before pressing
+ * A single `browser` tool with an array of capabilities:
+ * - navigate: open a URL in the session's persistent browser
+ * - view: return the current page's HTML
+ * - click: click an element with an imaginary pointer that moves along
+ *   a noisy human-like path before pressing
  *
- * The browser lives for the whole session (cookies, tabs, and pointer
+ * The browser lives for the whole session (cookies, page, and pointer
  * position persist across calls) and closes after 5 idle minutes.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -17,6 +18,8 @@ import { BrowserDriver } from "./driver.ts";
 const driver = new BrowserDriver();
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
+
+const error = (message: string) => ({ content: text(`browser error: ${message}`), details: { error: true } });
 
 /** Describe an element briefly for the click confirmation. */
 async function describe(page: Page, locator: ReturnType<Page["locator"]>): Promise<string> {
@@ -29,104 +32,115 @@ async function describe(page: Page, locator: ReturnType<Page["locator"]>): Promi
 	}
 }
 
+type BrowserParameters = {
+	action: "navigate" | "view" | "click";
+	url?: string;
+	maxLength?: number;
+	selector?: string;
+	text?: string;
+	x?: number;
+	y?: number;
+};
+
+async function navigate(params: BrowserParameters) {
+	if (!params.url) return error("navigate requires a url");
+	return driver.run(async (page) => {
+		try {
+			await page.goto(params.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+		} catch (err) {
+			return error(`navigate: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		const title = await page.title().catch(() => "");
+		return {
+			content: text(`Navigated to ${page.url()}\nTitle: ${title || "(none)"}`),
+			details: { action: "navigate", url: page.url(), title },
+		};
+	});
+}
+
+async function view(params: BrowserParameters) {
+	const maxLength = params.maxLength && params.maxLength > 0 ? Math.floor(params.maxLength) : 40_000;
+	return driver.run(async (page) => {
+		const html = await page.content();
+		const title = await page.title().catch(() => "");
+		const truncated = html.length > maxLength;
+		const body = truncated ? `${html.slice(0, maxLength)}\n... [truncated ${html.length - maxLength} of ${html.length} chars]` : html;
+		return {
+			content: text(`URL: ${page.url()}\nTitle: ${title || "(none)"}\n\n${body}`),
+			details: { action: "view", url: page.url(), title, truncated },
+		};
+	});
+}
+
+async function click(params: BrowserParameters) {
+	return driver.run(async (page) => {
+		let target: { x: number; y: number };
+		let description = "point";
+		if (typeof params.x === "number" && typeof params.y === "number") {
+			const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
+			target = {
+				x: Math.min(Math.max(params.x, 0), viewport.width),
+				y: Math.min(Math.max(params.y, 0), viewport.height),
+			};
+		} else {
+			const locator = params.selector
+				? page.locator(params.selector).first()
+				: params.text
+					? page.getByText(params.text, { exact: false }).first()
+					: undefined;
+			if (!locator) return error("click requires selector, text, or x and y");
+			try {
+				await locator.scrollIntoViewIfNeeded({ timeout: 5_000 });
+			} catch {
+				return error(`click: element not visible or not found${params.selector ? ` for selector "${params.selector}"` : params.text ? ` for text "${params.text}"` : ""}`);
+			}
+			const box = await locator.boundingBox();
+			if (!box) return error("click: element has no bounding box");
+			description = await describe(page, locator);
+			target = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		}
+		const path = await driver.moveTo(page, target);
+		const beforeUrl = page.url();
+		await driver.press(page);
+		// Wait briefly for a resulting navigation; report whatever the
+		// page shows if none starts (it may still commit before the next call).
+		await Promise.race([
+			page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 4_000 }).catch(() => undefined),
+			new Promise((resolve) => setTimeout(resolve, 1_200)),
+		]);
+		const title = await page.title().catch(() => "");
+		return {
+			content: text(`Clicked ${description} at (${Math.round(target.x)}, ${Math.round(target.y)}) after a ${path.length}-step pointer move.\nURL: ${page.url()}\nTitle: ${title || "(none)"}`),
+			details: { action: "click", url: page.url(), title, target, steps: path.length },
+		};
+	});
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
-		name: "browser_navigate",
-		label: "Browser navigate",
-		description: "Open a URL in the persistent headless browser and report the page title and final URL. The browser keeps cookies and page state across calls.",
+		name: "browser",
+		label: "Browser",
+		description:
+			"Stateful headless browser with capabilities: navigate (open a URL and report title/final URL), view (return the current page HTML), click (click by CSS selector, visible text, or viewport coordinates; the imaginary pointer moves with human-like motion first). Page state, cookies, and pointer position persist across calls.",
 		parameters: Type.Object({
-			url: Type.String({ description: "URL to open, including scheme (https://...)" }),
+			action: Type.Union(
+				[Type.Literal("navigate"), Type.Literal("view"), Type.Literal("click")],
+				{ description: "Capability to run: navigate, view, or click" },
+			),
+			url: Type.Optional(Type.String({ description: "navigate: URL to open, including scheme (https://...)" })),
+			maxLength: Type.Optional(Type.Number({ description: "view: maximum characters of HTML to return (default 40000)" })),
+			selector: Type.Optional(Type.String({ description: "click: CSS selector of the element to click" })),
+			text: Type.Optional(Type.String({ description: "click: visible text of the element to click (used when no selector is given)" })),
+			x: Type.Optional(Type.Number({ description: "click: viewport x coordinate (used when no selector or text is given)" })),
+			y: Type.Optional(Type.Number({ description: "click: viewport y coordinate" })),
 		}),
-		async execute(_toolCallId, params) {
-			return driver.run(async (page) => {
-				try {
-					await page.goto(params.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
-				} catch (error) {
-					return { content: text(`browser_navigate error: ${error instanceof Error ? error.message : String(error)}`), details: { error: true } };
-				}
-				const title = await page.title().catch(() => "");
-				return {
-					content: text(`Navigated to ${page.url()}\nTitle: ${title || "(none)"}`),
-					details: { url: page.url(), title },
-				};
-			});
-		},
-	});
-
-	pi.registerTool({
-		name: "browser_view",
-		label: "Browser view",
-		description: "Return the HTML of the currently open page (truncated to maxLength characters).",
-		parameters: Type.Object({
-			maxLength: Type.Number({ description: "Maximum characters of HTML to return (default 40000)" }),
-		}),
-		async execute(_toolCallId, params) {
-			const maxLength = params.maxLength && params.maxLength > 0 ? Math.floor(params.maxLength) : 40_000;
-			return driver.run(async (page) => {
-				const html = await page.content();
-				const title = await page.title().catch(() => "");
-				const truncated = html.length > maxLength;
-				const body = truncated ? `${html.slice(0, maxLength)}\n... [truncated ${html.length - maxLength} of ${html.length} chars]` : html;
-				return {
-					content: text(`URL: ${page.url()}\nTitle: ${title || "(none)"}\n\n${body}`),
-					details: { url: page.url(), title, truncated },
-				};
-			});
-		},
-	});
-
-	pi.registerTool({
-		name: "browser_click",
-		label: "Browser click",
-		description: "Click an element on the current page by CSS selector, visible text, or viewport coordinates. The pointer moves there with human-like motion first; the page sees real mouse events.",
-		parameters: Type.Object({
-			selector: Type.Optional(Type.String({ description: "CSS selector of the element to click" })),
-			text: Type.Optional(Type.String({ description: "Visible text of the element to click (used when no selector is given)" })),
-			x: Type.Optional(Type.Number({ description: "Viewport x coordinate to click (used when no selector or text is given)" })),
-			y: Type.Optional(Type.Number({ description: "Viewport y coordinate to click" })),
-		}),
-		async execute(_toolCallId, params) {
-			return driver.run(async (page) => {
-				let target: { x: number; y: number };
-				let description = "point";
-				if (typeof params.x === "number" && typeof params.y === "number") {
-					const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
-					target = {
-						x: Math.min(Math.max(params.x, 0), viewport.width),
-						y: Math.min(Math.max(params.y, 0), viewport.height),
-					};
-				} else {
-					const locator = params.selector
-						? page.locator(params.selector).first()
-						: params.text
-							? page.getByText(params.text, { exact: false }).first()
-							: undefined;
-					if (!locator) return { content: text("browser_click error: provide selector, text, or x and y"), details: { error: true } };
-					try {
-						await locator.scrollIntoViewIfNeeded({ timeout: 5_000 });
-					} catch {
-						return { content: text(`browser_click error: element not visible or not found${params.selector ? ` for selector "${params.selector}"` : params.text ? ` for text "${params.text}"` : ""}`), details: { error: true } };
-					}
-					const box = await locator.boundingBox();
-					if (!box) return { content: text("browser_click error: element has no bounding box"), details: { error: true } };
-					description = await describe(page, locator);
-					target = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-				}
-				const path = await driver.moveTo(page, target);
-				const beforeUrl = page.url();
-				await driver.press(page);
-				// Wait briefly for a resulting navigation; report whatever the
-				// page shows if none starts (it may still commit before the next call).
-				await Promise.race([
-					page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 4_000 }).catch(() => undefined),
-					new Promise((resolve) => setTimeout(resolve, 1_200)),
-				]);
-				const title = await page.title().catch(() => "");
-				return {
-					content: text(`Clicked ${description} at (${Math.round(target.x)}, ${Math.round(target.y)}) after a ${path.length}-step pointer move.\nURL: ${page.url()}\nTitle: ${title || "(none)"}`),
-					details: { url: page.url(), title, target, steps: path.length },
-				};
-			});
+		async execute(_toolCallId, params: BrowserParameters) {
+			switch (params.action) {
+				case "navigate": return navigate(params);
+				case "view": return view(params);
+				case "click": return click(params);
+				default: return error(`unknown capability "${String(params.action)}" (expected navigate, view, or click)`);
+			}
 		},
 	});
 
