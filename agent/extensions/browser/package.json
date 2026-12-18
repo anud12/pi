@@ -1,0 +1,13 @@
+{
+  "name": "pi-browser",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Stateful headless browser tools: navigate, view HTML, and human-like clicking",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.56.0"
+  }
+}
