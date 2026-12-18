@@ -109,3 +109,56 @@ test("ask, user bash, malformed input and malformed policies fail safely", async
   await writeFile(path.join(process.env.PI_CODING_AGENT_DIR, "permissions.json"), "{");
   denied(await f.hooks.tool_call(tool("subagent", {}), f.ctx));
 });
+
+test("api-scoped tool rules cover only the listed capabilities", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  process.env.PI_PERMISSION_AGENT = "local-worker";
+  f.select(project([
+    { kind: "tool", tool: "browser", api: ["navigate", "view"], action: "allow" },
+    { kind: "tool", tool: "browser", api: ["click"], action: "ask" },
+  ]));
+  // Listed capabilities are allowed; unlisted ones fall through to deny.
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"] }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate", "view"] }), f.ctx));
+  // No UI available, so "ask" resolves to deny.
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["click"] }), f.ctx));
+  // A mixed request checks every capability; click is not allow-scoped.
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate", "click"] }), f.ctx));
+  // Tools without an actions array still match plain tool rules.
+  f.select(project([{ kind: "tool", tool: "read", action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
+  // A rule without api covers every capability of the tool.
+  f.select(project([{ kind: "tool", tool: "browser", action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["click"] }), f.ctx));
+});
+
+test("invalid api selectors fail closed", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSION_AGENT = "local-worker";
+  // Serialized rules with a malformed api (empty array, non-array) reject the rule set.
+  for (const api of [[], "navigate", [""], [1]]) {
+    process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "browser", api, action: "allow" }]);
+    denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"] }), f.ctx));
+  }
+  // api is only a tool-kind selector.
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", tool: "bash", api: ["navigate"], action: "allow" }]);
+  denied(await f.hooks.tool_call(tool("bash", { command: "echo ok" }), f.ctx));
+});
+
+test("declaration validation rejects malformed api and accepts arrays", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "pi-api-decl-"));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  const write = (permissions) => writeFile(path.join(dir, ".pi_agent.yaml"),
+    `name: sample\ndescription: Test\nsystemPrompt: Test\npermissions:\n  - ${permissions}\n`);
+  const { discoverAgents } = await import("../agents.ts");
+  await write("{ kind: tool, tool: browser, api: [navigate, view], action: allow }");
+  let result = await discoverAgents(dir, "project");
+  assert.equal(result.errors.length, 0, result.errors.join(" | "));
+  assert.deepEqual(result.agents[0].permissions[0].api, ["navigate", "view"]);
+  for (const api of ["navigate", "[]", "[ ]"]) {
+    await write(`{ kind: tool, tool: browser, api: ${api}, action: allow }`);
+    result = await discoverAgents(dir, "project");
+    assert.ok(result.errors.some((error) => /api must be a non-empty array/.test(error)), `expected api error for ${api}`);
+  }
+});

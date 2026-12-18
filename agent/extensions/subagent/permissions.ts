@@ -12,7 +12,7 @@ interface Rule extends AgentPermission {
   principal?: string;
 }
 interface Policy { rules: Rule[] }
-interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; principal?: string }
+interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; principal?: string; api?: string }
 
 function loadPolicy(file: string): Policy {
   let content: string;
@@ -25,11 +25,12 @@ function loadPolicy(file: string): Policy {
   if (!policy || !Array.isArray(policy.rules)) throw new Error(`Invalid permission policy: ${file}`);
   for (const rule of policy.rules) {
     if (!rule || !["tool", "command", "subagent"].includes(rule.kind) || !["allow", "deny", "ask"].includes(rule.action)) throw new Error(`Invalid permission rule: ${file}`);
-    if (Object.keys(rule).some((key) => !["kind", "action", "tool", "path", "command", "agent", "principal"].includes(key))) throw new Error(`Unknown permission selector in ${file}`);
+    if (Object.keys(rule).some((key) => !["kind", "action", "tool", "path", "command", "agent", "principal", "api"].includes(key))) throw new Error(`Unknown permission selector in ${file}`);
     for (const key of ["tool", "path", "command", "agent", "principal"] as const) {
       if (rule[key] !== undefined && typeof rule[key] !== "string") throw new Error(`Invalid ${key} in ${file}`);
     }
-    const permitted = rule.kind === "tool" ? ["tool", "path"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
+    if (rule.api !== undefined && (!Array.isArray(rule.api) || rule.api.length === 0 || rule.api.some((value: unknown) => typeof value !== "string" || !value.trim()))) throw new Error(`Invalid api in ${file}`);
+    const permitted = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
     if (["tool", "path", "command", "agent"].some((key) => key in rule && !permitted.includes(key))) throw new Error(`Invalid selector for ${rule.kind} in ${file}`);
   }
   return policy;
@@ -56,6 +57,8 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
     if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
   }
   if (rule.path !== undefined && (request.path === undefined || !matches(normalizedPath(request.path, root), normalizedPath(rule.path, root)))) return false;
+  // An api-scoped rule only covers the listed capabilities of the tool.
+  if (rule.api !== undefined && (request.api === undefined || !rule.api.includes(request.api))) return false;
   return true;
 }
 // Child project rules are untrusted serialized input. Match project declaration
@@ -68,9 +71,16 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid agent permission");
     const rule = value as Record<string, unknown>;
     if (!["tool", "command", "subagent"].includes(rule.kind as string) || !["allow", "deny", "ask"].includes(rule.action as string)) throw new Error("Invalid agent permission");
-    const selectors = rule.kind === "tool" ? ["tool", "path"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
+    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
-    for (const key of selectors) if (key in rule && (typeof rule[key] !== "string" || !(rule[key] as string).trim())) throw new Error("Invalid agent permission selector");
+    for (const key of selectors) {
+      if (!(key in rule)) continue;
+      if (key === "api") {
+        if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value: unknown) => typeof value !== "string" || !value.trim())) throw new Error("Invalid agent permission selector");
+        continue;
+      }
+      if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) throw new Error("Invalid agent permission selector");
+    }
     if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !/^\w[\w.-]*$/.test(rule.agent) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) throw new Error("Invalid concurrency limit");
   }
   return rules as AgentPermission[];
@@ -111,12 +121,19 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       requests = [{ kind: "command", tool: event.toolName, command: typeof input.command === "string" ? input.command : "" }];
     } else {
       const value = input.path ?? input.file_path;
-      requests = [{ kind: "tool", tool: event.toolName, path: typeof value === "string" ? path.resolve(ctx.cwd, value) : undefined }];
+      const resolved = typeof value === "string" ? path.resolve(ctx.cwd, value) : undefined;
+      // Tools with an actions/capability array (such as browser) check each
+      // requested capability against api-scoped rules.
+      const apis = Array.isArray(input.actions) ? input.actions.filter((entry): entry is string => typeof entry === "string") : [];
+      requests = apis.length
+        ? apis.map((api) => ({ kind: "tool" as const, tool: event.toolName, api, path: resolved }))
+        : [{ kind: "tool", tool: event.toolName, path: resolved }];
     }
     for (const request of requests) if (!await permitted(request, root, ctx)) {
-      const example: Record<string, string> = { kind: request.kind };
+      const example: Record<string, unknown> = { kind: request.kind };
       if (request.kind === "subagent") example.agent = request.agent ?? "";
       else if (request.tool) example.tool = request.tool;
+      if (request.api !== undefined) example.api = [request.api];
       if (request.kind === "command") example.command = request.command ?? "";
       else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
       example.action = "allow";

@@ -6,6 +6,13 @@ export interface AgentPermission {
  path?: string;
  command?: string;
  agent?: string;
+ /**
+  * Tool-kind only: the capabilities ("api" entries) of the tool this rule
+  * covers, e.g. ["navigate", "view", "click"] for the browser tool. A tool
+  * call whose requested capability is not listed does not match this rule.
+  * Rules without api cover every capability of the tool.
+  */
+ api?: string[];
  /** Per-parallel-call concurrency cap for a named delegated agent. */
  maxConcurrent?: number;
 }
@@ -375,11 +382,18 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    if (typeof rule !== "object" || rule === null || Array.isArray(rule)) return fail(`permissions[${i}] is not an object`);
    if (!["tool", "command", "subagent"].includes(rule.kind as string)) return fail(`permissions[${i}] has invalid kind`);
    if (!["allow", "deny", "ask"].includes(rule.action as string)) return fail(`permissions[${i}] has invalid action`);
-   const selectors = rule.kind === "tool" ? ["tool", "path"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
+   const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
    }
-   for (const key of selectors) if (key in rule && (typeof rule[key] !== "string" || !(rule[key] as string).trim())) return fail(`permissions[${i}].${key} must be a non-empty string`);
+   for (const key of selectors) {
+    if (!(key in rule)) continue;
+    if (key === "api") {
+     if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value) => typeof value !== "string" || !value.trim())) return fail(`permissions[${i}].api must be a non-empty array of non-empty strings`);
+     continue;
+    }
+    if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) return fail(`permissions[${i}].${key} must be a non-empty string`);
+   }
    if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent) || /^\{\{[\w.-]+\}\}$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent (or {{option}} placeholder) and a positive integer on an allow rule`);
   }
  }
