@@ -84,6 +84,7 @@ test("selector asks before loading and exposes the selected config", async (t) =
     getActiveTools: () => ["read"],
     setActiveTools() {},
     getAllTools: () => [{ name: "read" }],
+    appendEntry() {},
   };
   const getSelected = registerAgentSelector(pi, createLocalTrust());
   const ctx = { ...context(true), cwd, modelRegistry: { getAvailable: () => [] } };

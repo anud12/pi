@@ -11,12 +11,13 @@ const tempAgentDir = mkdtempSync(path.join(tmpdir(), "selector-status-"));
 process.env.PI_CODING_AGENT_DIR = tempAgentDir;
 after(() => rmSync(tempAgentDir, { recursive: true, force: true }));
 
-function harness(available = [
+function harness(initialEntries = [], available = [
   { provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" },
   { provider: "local-llama-thinking", id: "192.168.1.10_thinking", name: "Local Llama" },
 ]) {
   const hooks = {};
   const commands = {};
+  const entries = [...initialEntries];
   let tools = ["read", "bash", "write", "subagent"];
   let model;
   let thinking;
@@ -27,14 +28,16 @@ function harness(available = [
     setActiveTools: (next) => { tools = [...next]; },
     setModel: async (next) => { model = next; return true; },
     setThinkingLevel: (next) => { thinking = next; },
+    appendEntry: (customType, data) => { entries.push({ type: "custom", customType, data }); },
   };
   const ctx = {
     cwd: ".", hasUI: true, isProjectTrusted: () => false,
     modelRegistry: { getAvailable: () => [...available] },
+    sessionManager: { getEntries: () => entries, getSessionFile: () => "session.jsonl" },
     ui: { notify() {}, setStatus() {}, select: async () => undefined },
   };
   const getSelected = registerAgentSelector(pi, async () => true);
-  return { hooks, commands, ctx, getSelected, getTools: () => tools, getModel: () => model, getThinking: () => thinking };
+  return { hooks, commands, ctx, entries, getSelected, getTools: () => tools, getModel: () => model, getThinking: () => thinking };
 }
 
 test("blank is selected initially and restores tools after selecting another agent", async () => {
@@ -64,21 +67,40 @@ test("selecting an agent resolves its configured model", async () => {
   assert.equal(h.getThinking(), undefined);
 });
 
+test("selection is recorded in the session entries", async () => {
+  const h = harness();
+  await h.commands.agent("project-inspect", h.ctx);
+  assert.deepEqual(h.entries.filter((entry) => entry.customType === "subagent-selected").map((entry) => entry.data.name), ["project-inspect"]);
+  await h.commands.agent("blank", h.ctx);
+  assert.deepEqual(h.entries.filter((entry) => entry.customType === "subagent-selected").map((entry) => entry.data.name), ["project-inspect", "blank"]);
+});
+
 test("reload restores the selected agent and original tools", async () => {
   const before = harness();
   await before.commands.agent("project-inspect", before.ctx);
-  await before.hooks.session_shutdown({ reason: "reload" });
-  const after = harness();
+  const after = harness(before.entries);
   await after.hooks.session_start({ reason: "reload" }, after.ctx);
   assert.equal(after.getSelected().name, "project-inspect");
   await after.commands.agent("blank", after.ctx);
   assert.deepEqual(after.getTools(), ["read", "bash", "write", "subagent"]);
 });
 
-test("reload warns if the saved agent no longer exists", async () => {
-  const key = Symbol.for("personal-pi-subagents.selector.reload");
-  globalThis[key] = { name: "removed-agent" };
+test("resume restores the recorded agent of the session", async () => {
+  const recorded = [{ type: "custom", customType: "subagent-selected", data: { name: "project-write" } }];
+  const h = harness(recorded);
+  await h.hooks.session_start({ reason: "resume", previousSessionFile: "old.jsonl" }, h.ctx);
+  assert.equal(h.getSelected().name, "project-write");
+});
+
+test("a session without a recorded selection keeps the default agent", async () => {
   const h = harness();
+  await h.hooks.session_start({ reason: "startup" }, h.ctx);
+  assert.equal(h.getSelected().name, "blank");
+});
+
+test("restore warns if the recorded agent no longer exists", async () => {
+  const recorded = [{ type: "custom", customType: "subagent-selected", data: { name: "removed-agent" } }];
+  const h = harness(recorded);
   const messages = [];
   h.ctx.ui.notify = (message, level) => messages.push({ message, level });
   await h.hooks.session_start({ reason: "reload" }, h.ctx);
@@ -120,7 +142,7 @@ test("footer displays saved slots at startup and updates executor after configur
 });
 
 test("an unavailable model leaves the current agent and tools unchanged", async () => {
-  const h = harness([]);
+  const h = harness([], []);
   await h.commands.agent("project-dispatch", h.ctx);
   assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };

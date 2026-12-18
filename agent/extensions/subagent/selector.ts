@@ -9,7 +9,8 @@ import { takeSideReturn } from "./side-nav.ts";
 
 type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
 
-const RELOAD_STATE = Symbol.for("personal-pi-subagents.selector.reload");
+/** Custom session entry type that records the agent selected in a session. */
+const SELECTED_ENTRY = "subagent-selected";
 
 export function registerAgentSelector(
 	pi: ExtensionAPI,
@@ -60,6 +61,8 @@ export function registerAgentSelector(
 		// The tool set is derived from the agent's effective permission rules.
 		pi.setActiveTools(toolsFromPermissions(effectivePermissions(agent)) ?? originalTools);
 		selected = agent;
+		// Record the selection in the session so reload and resume restore it.
+		pi.appendEntry(SELECTED_ENTRY, { name: agent.name });
 		ctx.ui.setStatus("selected-agent", `agent: ${agent.name}`);
 		ctx.ui.notify(`Selected agent: ${agent.name}`, "info");
 		return true;
@@ -202,29 +205,30 @@ export function registerAgentSelector(
 		await onSelect?.(agent, ctx);
 	};
 
-	pi.on("session_shutdown", async (event) => {
-		if (event.reason === "reload" && selected) {
-			(globalThis as any)[RELOAD_STATE] = { name: selected.name, originalTools };
-		} else {
-			delete (globalThis as any)[RELOAD_STATE];
+	/** The most recently recorded agent selection in this session, if any. */
+	const lastPersistedAgent = (ctx: ExtensionContext): string | undefined => {
+		const entries: any[] = ctx.sessionManager?.getEntries?.() ?? [];
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const entry = entries[i];
+			if (entry?.type === "custom" && entry.customType === SELECTED_ENTRY && typeof entry.data?.name === "string")
+				return entry.data.name;
 		}
-	});
+		return undefined;
+	};
 
 	pi.on("session_start", async (event, ctx) => {
-		const saved = (globalThis as any)[RELOAD_STATE];
-		delete (globalThis as any)[RELOAD_STATE];
-		if (event.reason === "reload" && saved && !process.env.PI_PERMISSION_AGENT) {
-			originalTools = saved.originalTools;
-			await selectAgent(saved.name, ctx);
-			if (selected?.name !== saved.name)
-				ctx.ui.notify(
-					`Could not restore agent ${saved.name} after reload; selected ${selected?.name ?? "none"}.`,
-					"warning",
-				);
-		}
-		if (event.reason === "resume" && !process.env.PI_PERMISSION_AGENT) {
-			const returning = takeSideReturn(event.previousSessionFile, ctx.sessionManager.getSessionFile());
-			if (returning) await selectAgent(returning, ctx);
+		if (!process.env.PI_PERMISSION_AGENT) {
+			// Returning from a Side Agent visit selects its agent; otherwise the
+			// agent recorded in this session is restored (reload, resume, fork).
+			const returning = event.reason === "resume"
+				? takeSideReturn(event.previousSessionFile, ctx.sessionManager.getSessionFile())
+				: undefined;
+			const saved = returning ?? lastPersistedAgent(ctx);
+			if (saved) {
+				await selectAgent(saved, ctx);
+				if (selected?.name !== saved)
+					ctx.ui.notify(`Could not restore agent ${saved}; selected ${selected?.name ?? "none"}.`, "warning");
+			}
 		}
 		if (selected) ctx.ui.setStatus("selected-agent", `agent: ${selected.name}`);
 		refreshSlotsStatus(ctx);
