@@ -1,21 +1,21 @@
-/** Permissions are evaluated before global and working-directory overrides. */
-export interface AgentPermission {
- kind: "tool" | "command" | "subagent";
- action: "allow" | "deny" | "ask";
- tool?: string;
- path?: string;
- command?: string;
- agent?: string;
- /**
-  * Tool-kind only: the capabilities ("api" entries) of the tool this rule
-  * covers, e.g. ["navigate", "view", "click"] for the browser tool. A tool
-  * call whose requested capability is not listed does not match this rule.
-  * Rules without api cover every capability of the tool.
-  */
- api?: string[];
- /** Per-parallel-call concurrency cap for a named delegated agent. */
- maxConcurrent?: number;
-}
+/**
+ * Permissions are evaluated before global and working-directory overrides.
+ * Agent definitions must specify a `path` on every rule, and tool rules must
+ * also name the `tool` they cover.
+ */
+export type AgentPermission =
+ | { kind: "tool"; action: "allow" | "deny" | "ask"; tool: string; path: string;
+   /**
+    * Tool-kind only: the capabilities ("api" entries) of the tool this rule
+    * covers, e.g. ["navigate", "view", "click"] for the browser tool. A tool
+    * call whose requested capability is not listed does not match this rule.
+    * Rules without api cover every capability of the tool.
+    */
+   api?: string[] }
+ | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string; command?: string; path: string }
+ | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent?: string; path: string;
+   /** Per-parallel-call concurrency cap for a named delegated agent. */
+   maxConcurrent?: number };
 
 /** Value types an agent config option can hold. */
 export type AgentConfigValue = string | boolean;
@@ -158,9 +158,11 @@ export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
    if (typeof rule !== "object" || rule === null) return `mcp ${JSON.stringify(name)} permissions[${i}] is not an object`;
    if (!["tool", "command", "subagent"].includes(rule.kind as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid kind`;
    if (!["allow", "deny", "ask"].includes(rule.action as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid action`;
+   if (typeof rule.path !== "string" || !(rule.path as string).trim()) return `mcp ${JSON.stringify(name)} permissions[${i}] must specify a non-empty path`;
    if (rule.kind === "tool") {
-    if (typeof rule.tool === "string" && !rule.tool.startsWith(prefix)) return `mcp ${JSON.stringify(name)} permissions[${i}].tool must start with ${prefix}`;
-    if (rule.tool === undefined || rule.tool.startsWith(prefix)) covers = true;
+    if (typeof rule.tool !== "string" || !rule.tool.trim()) return `mcp ${JSON.stringify(name)} permissions[${i}] (kind tool) must specify the tool it covers`;
+    if (!rule.tool.startsWith(prefix)) return `mcp ${JSON.stringify(name)} permissions[${i}].tool must start with ${prefix}`;
+    covers = true;
    }
   }
   if (!covers) return `mcp ${JSON.stringify(name)} permissions must include a tool rule covering its tools`;
@@ -382,7 +384,9 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    if (typeof rule !== "object" || rule === null || Array.isArray(rule)) return fail(`permissions[${i}] is not an object`);
    if (!["tool", "command", "subagent"].includes(rule.kind as string)) return fail(`permissions[${i}] has invalid kind`);
    if (!["allow", "deny", "ask"].includes(rule.action as string)) return fail(`permissions[${i}] has invalid action`);
-   const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
+   if (typeof rule.path !== "string" || !(rule.path as string).trim()) return fail(`permissions[${i}] must specify a non-empty path`);
+   if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) return fail(`permissions[${i}] (kind tool) must specify the tool it covers`);
+   const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
    }

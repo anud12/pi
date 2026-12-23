@@ -7,7 +7,10 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
   return effectivePermissions(agent);
 }
 
-type Rule = AgentPermission;
+// Loose mirror of AgentPermission for pattern matching; agent definitions
+// enforce the required selectors (path on every rule, tool on tool rules)
+// at validation time.
+type Rule = { kind: string; action: string; tool?: string; path?: string; command?: string; agent?: string; api?: string[]; maxConcurrent?: number };
 interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
@@ -25,12 +28,26 @@ function matches(value: string, pattern: string): boolean {
 function normalizedPath(value: string, root: string): string {
   return path.resolve(root, value).replaceAll("\\", "/");
 }
+/**
+ * Patterns ending in /<wildcard> describe a directory's contents; the
+ * directory itself also counts as a match, so a single "./**" rule covers
+ * the folder and all of its descendants.
+ */
+function matchesDirectorySelf(value: string, pattern: string): boolean {
+  const suffix = /\/\*+$/.exec(pattern);
+  return suffix !== null && value === pattern.slice(0, suffix.index);
+}
 function matchesRule(rule: Rule, request: Request, root: string): boolean {
   if (rule.kind !== request.kind) return false;
   for (const key of ["tool", "command", "agent"] as const) {
     if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
   }
-  if (rule.path !== undefined && (request.path === undefined || !matches(normalizedPath(request.path, root), normalizedPath(rule.path, root)))) return false;
+  if (rule.path !== undefined) {
+    if (request.path === undefined) return false;
+    const req = normalizedPath(request.path, root);
+    const pat = normalizedPath(rule.path, root);
+    if (!matches(req, pat) && !matchesDirectorySelf(req, pat)) return false;
+  }
   // An api-scoped rule only covers the listed capabilities of the tool.
   if (rule.api !== undefined && (request.api === undefined || !rule.api.includes(request.api))) return false;
   return true;
@@ -45,7 +62,9 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid agent permission");
     const rule = value as Record<string, unknown>;
     if (!["tool", "command", "subagent"].includes(rule.kind as string) || !["allow", "deny", "ask"].includes(rule.action as string)) throw new Error("Invalid agent permission");
-    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
+    if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
+    if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) throw new Error("Invalid agent permission");
+    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
     for (const key of selectors) {
       if (!(key in rule)) continue;
@@ -90,10 +109,11 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       });
       if (!requests.length) return { block: true, reason: "Permission denied: empty subagent request" };
     } else if (event.toolName === "bash" || event.toolName === "powershell") {
-      requests = [{ kind: "command", tool: event.toolName, command: typeof input.command === "string" ? input.command : "" }];
+      requests = [{ kind: "command", tool: event.toolName, command: typeof input.command === "string" ? input.command : "", path: path.resolve(ctx.cwd) }];
     } else {
       const value = input.path ?? input.file_path;
-      const resolved = typeof value === "string" ? path.resolve(ctx.cwd, value) : undefined;
+      // A call without a path argument is scoped by the working directory.
+      const resolved = path.resolve(ctx.cwd, typeof value === "string" ? value : ".");
       // Tools with an actions/capability array (such as browser) check each
       // requested capability against api-scoped rules.
       const apis = Array.isArray(input.actions) ? input.actions.filter((entry): entry is string => typeof entry === "string") : [];
@@ -109,18 +129,15 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       if (request.kind === "command") example.command = request.command ?? "";
       else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
       example.action = "allow";
-      const detail = request.kind === "tool" && request.path === undefined
-        ? " No path was supplied; path-scoped rules cannot match. Supply an explicit path if supported."
-        : "";
       const warning = request.kind === "command"
         ? " Command rules match the entire raw command; wildcards can include shell operators."
         : "";
-      return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}.${detail} Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the agent's permissions declaration. Check for overriding rules, an invalid declaration, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
+      return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}. Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the agent's permissions declaration. Check for overriding rules, an invalid declaration, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
     }
   });
   pi.on("user_bash", async (event, ctx) => {
     const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
-    if (!await permitted({ kind: "command", tool: "user_bash", command: event.command }, root, ctx)) {
+    if (!await permitted({ kind: "command", tool: "user_bash", command: event.command, path: path.resolve(ctx.cwd) }, root, ctx)) {
       return { result: { output: "Permission denied by policy", exitCode: 1, cancelled: false, truncated: false } };
     }
   });

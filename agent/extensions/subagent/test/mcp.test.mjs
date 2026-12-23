@@ -13,7 +13,7 @@ const mcpAgent = {
     story: {
       command: "npm",
       args: ["run", "dev"],
-      permissions: [{ kind: "tool", tool: "mcp__story__*", action: "allow" }],
+      permissions: [{ kind: "tool", tool: "mcp__story__*", path: "**", action: "allow" }],
     },
   },
 };
@@ -32,7 +32,7 @@ test("mcp entries must declare covering permissions", () => {
   assert.match(
     validateMcpDeclarations({
       ...mcpAgent,
-      mcp: { story: { command: "npm", permissions: [{ kind: "tool", tool: "mcp__other__*", action: "allow" }] } },
+      mcp: { story: { command: "npm", permissions: [{ kind: "tool", tool: "mcp__other__*", path: "**", action: "allow" }] } },
     }),
     /must start with mcp__story__/,
   );

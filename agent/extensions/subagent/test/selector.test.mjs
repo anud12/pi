@@ -18,7 +18,7 @@ function harness(initialEntries = [], available = [
   const hooks = {};
   const commands = {};
   const entries = [...initialEntries];
-  let tools = ["read", "bash", "write", "subagent"];
+  let tools = ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"];
   let model;
   let thinking;
   const pi = {
@@ -48,12 +48,12 @@ test("blank is selected initially and restores tools after selecting another age
   await h.commands.agent("project-inspect", h.ctx);
   assert.equal(h.getModel().id, "192.168.1.10_thinking");
   assert.equal(h.getThinking(), undefined);
-  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  assert.deepEqual(h.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.selected_agent, /inspection agent/);
   await h.commands.agent("blank", h.ctx);
-  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  assert.deepEqual(h.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
   const next = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(next);
   assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
@@ -82,7 +82,7 @@ test("reload restores the selected agent and original tools", async () => {
   await after.hooks.session_start({ reason: "reload" }, after.ctx);
   assert.equal(after.getSelected().name, "project-inspect");
   await after.commands.agent("blank", after.ctx);
-  assert.deepEqual(after.getTools(), ["read", "bash", "write", "subagent"]);
+  assert.deepEqual(after.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
 });
 
 test("resume restores the recorded agent of the session", async () => {
@@ -144,7 +144,7 @@ test("footer displays saved slots at startup and updates executor after configur
 test("an unavailable model leaves the current agent and tools unchanged", async () => {
   const h = harness([], []);
   await h.commands.agent("project-dispatch", h.ctx);
-  assert.deepEqual(h.getTools(), ["read", "bash", "write", "subagent"]);
+  assert.deepEqual(h.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);

@@ -64,7 +64,8 @@ test("denial messages explain policy root and scoped rules", async (t) => {
   assert.ok(find.reason.includes(f.root));
   assert.ok(find.reason.includes(JSON.stringify({ kind: "tool", tool: "find", path: f.cwd.replaceAll("\\", "/"), action: "allow" })));
   const missing = await f.hooks.tool_call(tool("find"), f.ctx);
-  assert.match(missing.reason, /No path was supplied/);
+  // A call without a path argument falls back to the working directory.
+  assert.ok(missing.reason.includes(f.cwd.replaceAll("\\", "/")), missing.reason);
   const bash = await f.hooks.tool_call(tool("bash", { command: "find . -name README" }), f.ctx);
   assert.ok(bash.reason.includes(JSON.stringify({ kind: "command", tool: "bash", command: "find . -name README", action: "allow" })));
   assert.match(bash.reason, /wildcards can include shell operators/);
@@ -83,7 +84,7 @@ test("child project permissions are validated, default deny, and never load repo
   denied(await f.hooks.tool_call(event, f.ctx));
   process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "read", path: "nested/**", action: "allow" }]);
   allowed(await f.hooks.tool_call(event, f.ctx));
-  const invalid = ["{", "null", "{}", JSON.stringify([null]), JSON.stringify([{ kind: "tool", action: "allow", command: "x" }]), JSON.stringify([{ kind: "tool", action: "allow", tool: " " }]), JSON.stringify([{ kind: "tool", action: "allow", principal: "*" }]), JSON.stringify([{ kind: "command", action: "grant" }]), JSON.stringify([{ kind: "subagent", action: "allow", agent: "*", maxConcurrent: 1 }]), JSON.stringify([{ kind: "tool", action: "allow" }, { kind: "bad", action: "allow" }])];
+  const invalid = ["{", "null", "{}", JSON.stringify([null]), JSON.stringify([{ kind: "tool", action: "allow", command: "x" }]), JSON.stringify([{ kind: "tool", action: "allow", tool: " " }]), JSON.stringify([{ kind: "tool", action: "allow", principal: "*" }]), JSON.stringify([{ kind: "command", action: "grant" }]), JSON.stringify([{ kind: "subagent", action: "allow", agent: "*", maxConcurrent: 1 }]), JSON.stringify([{ kind: "tool", tool: "read", action: "allow" }]), JSON.stringify([{ kind: "tool", action: "allow" }, { kind: "bad", action: "allow" }])];
   for (const value of invalid) {
     process.env.PI_PERMISSION_AGENT_PERMISSIONS = value;
     denied(await f.hooks.tool_call(event, f.ctx));
@@ -129,7 +130,7 @@ test("invalid api selectors fail closed", async (t) => {
   process.env.PI_PERMISSION_AGENT = "local-worker";
   // Serialized rules with a malformed api (empty array, non-array) reject the rule set.
   for (const api of [[], "navigate", [""], [1]]) {
-    process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "browser", api, action: "allow" }]);
+    process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "browser", path: "**", api, action: "allow" }]);
     denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"] }), f.ctx));
   }
   // api is only a tool-kind selector.
@@ -143,13 +144,30 @@ test("declaration validation rejects malformed api and accepts arrays", async (t
   const write = (permissions) => writeFile(path.join(dir, ".pi_agent.yaml"),
     `name: sample\ndescription: Test\nsystemPrompt: Test\npermissions:\n  - ${permissions}\n`);
   const { discoverAgents } = await import("../agents.ts");
-  await write("{ kind: tool, tool: browser, api: [navigate, view], action: allow }");
+  await write("{ kind: tool, tool: browser, path: \"**\", api: [navigate, view], action: allow }");
   let result = await discoverAgents(dir, "project");
   assert.equal(result.errors.length, 0, result.errors.join(" | "));
   assert.deepEqual(result.agents[0].permissions[0].api, ["navigate", "view"]);
   for (const api of ["navigate", "[]", "[ ]"]) {
-    await write(`{ kind: tool, tool: browser, api: ${api}, action: allow }`);
+    await write(`{ kind: tool, tool: browser, path: "**", api: ${api}, action: allow }`);
     result = await discoverAgents(dir, "project");
     assert.ok(result.errors.some((error) => /api must be a non-empty array/.test(error)), `expected api error for ${api}`);
   }
+});
+
+test("directory content patterns also match the directory itself", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  process.env.PI_PERMISSION_AGENT = "blank";
+  f.select(project([
+    { kind: "subagent", agent: "blank", path: "./**", action: "allow" },
+    { kind: "tool", tool: "write", path: "./**", action: "allow" },
+  ]));
+  // The directory itself (no trailing separator) matches "./**".
+  allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
+  // So do descendants.
+  allowed(await f.hooks.tool_call(tool("write", { path: "a/b.txt" }), f.ctx));
+  // Outside the directory is still denied.
+  denied(await f.hooks.tool_call(tool("subagent", { agent: "blank", cwd: "../../elsewhere" }), f.ctx));
+  denied(await f.hooks.tool_call(tool("write", { path: "../../outside.txt" }), f.ctx));
 });

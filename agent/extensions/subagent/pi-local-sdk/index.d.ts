@@ -1,14 +1,14 @@
-/** Permissions are evaluated before global and working-directory overrides. */
-export interface AgentPermission {
-  kind: "tool" | "command" | "subagent";
-  action: "allow" | "deny" | "ask";
-  tool?: string;
-  path?: string;
-  command?: string;
-  agent?: string;
-  /** Per-parallel-call concurrency cap for a named delegated agent. */
-  maxConcurrent?: number;
-}
+/**
+ * Permissions are evaluated before global and working-directory overrides.
+ * Agent definitions must specify a `path` on every rule, and tool rules must
+ * also name the `tool` they cover.
+ */
+export type AgentPermission =
+  | { kind: "tool"; action: "allow" | "deny" | "ask"; tool: string; path: string; api?: string[] }
+  | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string; command?: string; path: string }
+  | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent?: string; path: string;
+    /** Per-parallel-call concurrency cap for a named delegated agent. */
+    maxConcurrent?: number };
 
 /** Value types an agent config option can hold. */
 export type AgentConfigValue = string | boolean;

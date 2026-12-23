@@ -1,0 +1,22 @@
+name: blank
+description: General-purpose blank agent
+permissions:
+  # file tools
+  - { kind: tool, tool: read,  path: "**", action: allow }
+  - { kind: tool, tool: write, path: "**", action: allow }
+  - { kind: tool, tool: edit,  path: "**", action: allow }
+  # search / list
+  - { kind: tool, tool: ls,    path: "**", action: allow }
+  - { kind: tool, tool: find,  path: "**", action: allow }
+  - { kind: tool, tool: grep,  path: "**", action: allow }
+  # capability tools (no path argument; path rules cannot match them)
+  - { kind: tool, tool: codemode, action: allow }
+  - { kind: tool, tool: browser,  action: allow }
+  # shells
+  - { kind: command, tool: bash,       command: "**", action: allow }
+  - { kind: command, tool: powershell, command: "**", action: allow }
+  - { kind: command, tool: user_bash,  command: "**", action: allow }
+  # delegation
+  - { kind: subagent, action: allow }
+systemPrompt: |-
+  General-purpose assistant.

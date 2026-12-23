@@ -36,9 +36,18 @@ test("every agent file is discovered by its declared name", () => {
 test("blank permits all action kinds", async () => {
   const blank = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === "blank");
   assert.deepEqual(blank.permissions, [
-    { kind: "tool", action: "allow" },
-    { kind: "command", action: "allow" },
-    { kind: "subagent", action: "allow", maxConcurrent: 20 },
+    { kind: "tool", tool: "read", path: "**", action: "allow" },
+    { kind: "tool", tool: "write", path: "**", action: "allow" },
+    { kind: "tool", tool: "edit", path: "**", action: "allow" },
+    { kind: "tool", tool: "ls", path: "**", action: "allow" },
+    { kind: "tool", tool: "find", path: "**", action: "allow" },
+    { kind: "tool", tool: "grep", path: "**", action: "allow" },
+    { kind: "tool", tool: "codemode", action: "allow" },
+    { kind: "tool", tool: "browser", action: "allow" },
+    { kind: "command", tool: "bash", command: "**", action: "allow" },
+    { kind: "command", tool: "powershell", command: "**", action: "allow" },
+    { kind: "command", tool: "user_bash", command: "**", action: "allow" },
+    { kind: "subagent", action: "allow" },
   ]);
 });
 
@@ -254,7 +263,8 @@ test("rejects duplicate and reserved names for the whole package in every projec
 test("validates permission kinds, actions, selectors, and concurrency without partial loading", async () => {
   const invalid = [
     null, [], {}, { kind: "other", action: "allow" }, { kind: "tool", action: "maybe" },
-    { kind: "tool", action: "allow", command: "*" }, { kind: "command", action: "allow", path: "." },
+    { kind: "tool", action: "allow", command: "*" }, { kind: "command", action: "allow" },
+    { kind: "tool", tool: "read", action: "allow" }, { kind: "subagent", action: "allow", agent: "x" },
     { kind: "subagent", action: "allow", tool: "read" }, { kind: "tool", action: "allow", extra: "x" },
     { kind: "tool", action: "allow", path: 1 }, { kind: "tool", action: "allow", tool: "" },
     { kind: "subagent", action: "allow", agent: "x", maxConcurrent: 0 },
@@ -277,8 +287,8 @@ test("validates permission kinds, actions, selectors, and concurrency without pa
   const root = await makeProject({
     "package.json": "{}",
     "src/index.ts": `export default {name:'valid',description:'d',systemPrompt:'p',permissions:[
-      {kind:'tool',action:'allow'}, {kind:'tool',action:'ask',tool:'read',path:'./**'},
-      {kind:'command',action:'deny',tool:'bash',command:'*'},
+      {kind:'tool',action:'allow',tool:'read',path:'./**'}, {kind:'tool',action:'ask',tool:'read',path:'./**'},
+      {kind:'command',action:'deny',tool:'bash',command:'*',path:'.'},
       {kind:'subagent',action:'allow',agent:'worker',path:'.',maxConcurrent:2}
     ]}`,
   });
