@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
 
 /** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
@@ -8,33 +7,8 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
   return effectivePermissions(agent);
 }
 
-interface Rule extends AgentPermission {
-  principal?: string;
-}
-interface Policy { rules: Rule[] }
-interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; principal?: string; api?: string }
-
-function loadPolicy(file: string): Policy {
-  let content: string;
-  try { content = readFileSync(file, "utf8"); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rules: [] };
-    throw error;
-  }
-  const policy = JSON.parse(content) as Policy;
-  if (!policy || !Array.isArray(policy.rules)) throw new Error(`Invalid permission policy: ${file}`);
-  for (const rule of policy.rules) {
-    if (!rule || !["tool", "command", "subagent"].includes(rule.kind) || !["allow", "deny", "ask"].includes(rule.action)) throw new Error(`Invalid permission rule: ${file}`);
-    if (Object.keys(rule).some((key) => !["kind", "action", "tool", "path", "command", "agent", "principal", "api"].includes(key))) throw new Error(`Unknown permission selector in ${file}`);
-    for (const key of ["tool", "path", "command", "agent", "principal"] as const) {
-      if (rule[key] !== undefined && typeof rule[key] !== "string") throw new Error(`Invalid ${key} in ${file}`);
-    }
-    if (rule.api !== undefined && (!Array.isArray(rule.api) || rule.api.length === 0 || rule.api.some((value: unknown) => typeof value !== "string" || !value.trim()))) throw new Error(`Invalid api in ${file}`);
-    const permitted = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command"] : ["agent", "path"];
-    if (["tool", "path", "command", "agent"].some((key) => key in rule && !permitted.includes(key))) throw new Error(`Invalid selector for ${rule.kind} in ${file}`);
-  }
-  return policy;
-}
+type Rule = AgentPermission;
+interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
 function matches(value: string, pattern: string): boolean {
@@ -53,7 +27,7 @@ function normalizedPath(value: string, root: string): string {
 }
 function matchesRule(rule: Rule, request: Request, root: string): boolean {
   if (rule.kind !== request.kind) return false;
-  for (const key of ["tool", "command", "agent", "principal"] as const) {
+  for (const key of ["tool", "command", "agent"] as const) {
     if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
   }
   if (rule.path !== undefined && (request.path === undefined || !matches(normalizedPath(request.path, root), normalizedPath(rule.path, root)))) return false;
@@ -87,10 +61,8 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
 }
 
 function decision(request: Request, root: string, rules: AgentPermission[]): Rule["action"] {
-  const global = loadPolicy(path.join(getAgentDir(), "permissions.json"));
-  const local = loadPolicy(path.join(root, ".pi", "permissions.json"));
   let action: Rule["action"] = "deny";
-  for (const rule of [...rules, ...global.rules, ...local.rules]) if (matchesRule(rule, request, root)) action = rule.action;
+  for (const rule of rules) if (matchesRule(rule, request, root)) action = rule.action;
   return action;
 }
 
@@ -101,7 +73,7 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
       const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
       const rules = selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
-      const action = decision({ ...request, principal }, root, rules);
+      const action = decision(request, root, rules);
       if (action !== "ask") return action === "allow";
       return !!ctx?.hasUI && typeof ctx.ui?.confirm === "function" && await ctx.ui.confirm("Allow action?", JSON.stringify(request, null, 2));
     } catch { return false; }
@@ -143,7 +115,7 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       const warning = request.kind === "command"
         ? " Command rules match the entire raw command; wildcards can include shell operators."
         : "";
-      return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}.${detail} Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the rules array in ${path.join(root, ".pi", "permissions.json")} or ${path.join(getAgentDir(), "permissions.json")}, or update the agent's permissions. Check for overriding rules, invalid policy files, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
+      return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}.${detail} Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the agent's permissions declaration. Check for overriding rules, an invalid declaration, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
     }
   });
   pi.on("user_bash", async (event, ctx) => {

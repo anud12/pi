@@ -105,4 +105,4 @@ Resolution order when a name is invoked: an exact agent name always wins; otherw
 
 Before importing a package, the extension requests explicit interactive approval for that working directory and physical package directory. This is separate from Pi's project trust and cannot be bypassed with the tool's `confirmProjectAgents` parameter. Approvals last for the current extension session. If approval is declined, `/agent` shows embedded agents only, while a delegation requiring that package fails. Without a UI, local code is refused unless a delegated child inherited approval for that exact canonical directory.
 
-The `.pi_local` directory itself does not participate in Pi's built-in project-trust discovery. Also note that `.pi/permissions.json` is read even if Pi project trust is disabled and may override other rules; do not launch Pi in an untrusted directory containing that file. For real containment, use an OS sandbox or container.
+The `.pi_local` directory itself does not participate in Pi's built-in project-trust discovery. For real containment, use an OS sandbox or container.

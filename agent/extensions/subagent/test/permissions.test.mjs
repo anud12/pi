@@ -45,7 +45,7 @@ test("embedded principals use built-in rules and ignore serialized project rules
   allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
 });
 
-test("selected project rules are used directly; policy overrides and paths use the proper roots", async (t) => {
+test("selected project rules are used directly and paths use the proper roots", async (t) => {
   const f = await fixture(t);
   process.env.PI_PERMISSIONS_ROOT = f.root;
   process.env.PI_PERMISSION_AGENT = "blank";
@@ -53,12 +53,6 @@ test("selected project rules are used directly; policy overrides and paths use t
   allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("read", { path: "../other.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("write", { path: "file.txt" }), f.ctx));
-  await mkdir(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-  await writeFile(path.join(process.env.PI_CODING_AGENT_DIR, "permissions.json"), JSON.stringify({ rules: [{ kind: "tool", tool: "read", action: "deny" }] }));
-  denied(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
-  await mkdir(path.join(f.root, ".pi"));
-  await writeFile(path.join(f.root, ".pi", "permissions.json"), JSON.stringify({ rules: [{ kind: "tool", tool: "read", principal: "local-worker", action: "allow" }] }));
-  allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
 });
 
 test("denial messages explain policy root and scoped rules", async (t) => {
@@ -97,7 +91,7 @@ test("child project permissions are validated, default deny, and never load repo
   await assert.rejects(access(marker));
 });
 
-test("ask, user bash, malformed input and malformed policies fail safely", async (t) => {
+test("ask, user bash and malformed input fail safely", async (t) => {
   const f = await fixture(t);
   f.select(project([{ kind: "command", action: "ask" }, { kind: "subagent", action: "allow" }]));
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, f.ctx)).result.exitCode, 1);
@@ -105,9 +99,6 @@ test("ask, user bash, malformed input and malformed policies fail safely", async
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, { ...f.ctx, hasUI: true, ui: {} })).result.exitCode, 1);
   allowed(await f.hooks.tool_call(tool("subagent", { tasks: [null] }), f.ctx));
   denied(await f.hooks.tool_call(tool("subagent", { tasks: [] }), f.ctx));
-  await mkdir(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-  await writeFile(path.join(process.env.PI_CODING_AGENT_DIR, "permissions.json"), "{");
-  denied(await f.hooks.tool_call(tool("subagent", {}), f.ctx));
 });
 
 test("api-scoped tool rules cover only the listed capabilities", async (t) => {
