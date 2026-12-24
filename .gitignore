@@ -17,6 +17,12 @@
 !/agent/install/current-version
 !/agent/install/releases/
 !/agent/install/releases/**
+!/agent/ui/
+/agent/ui/*
+!/agent/ui/bridge.ts
+!/agent/ui/adapter.ts
+!/agent/ui/protocol/
+!/agent/ui/protocol/protocol.ts
 !/agent/extensions/
 
 # Allow source and package metadata in extensions, not runtime data or dependencies.
