@@ -7,7 +7,7 @@ export type AgentPermission =
   | { kind: "tool"; action: "allow" | "deny" | "ask"; tool: string; path: string; api?: string[] }
   | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string; command?: string; path: string }
   | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string; options: Record<string, unknown> }
-  | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent?: string; path: string;
+  | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent: string; path: string;
     /** Per-parallel-call concurrency cap for a named delegated agent. */
     maxConcurrent?: number };
 

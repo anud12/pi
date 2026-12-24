@@ -47,7 +47,7 @@ test("blank permits all action kinds", async () => {
     { kind: "command", tool: "bash", command: "**", action: "allow" },
     { kind: "command", tool: "powershell", command: "**", action: "allow" },
     { kind: "command", tool: "user_bash", command: "**", action: "allow" },
-    { kind: "subagent", action: "allow" },
+    { kind: "subagent", agent: "*", action: "allow" },
     { kind: "mcp", name: "example", action: "allow", options: { command: "python", args: ["server.py"] } },
   ]);
 });
@@ -218,6 +218,8 @@ test("validates permission kinds, actions, selectors, and concurrency without pa
     null, [], {}, { kind: "other", action: "allow" }, { kind: "tool", action: "maybe" },
     { kind: "tool", action: "allow", command: "*" }, { kind: "command", action: "allow" },
     { kind: "tool", tool: "read", action: "allow" }, { kind: "subagent", action: "allow", agent: "x" },
+    { kind: "subagent", action: "allow", path: "." }, { kind: "subagent", action: "allow", agent: "", path: "." },
+    { kind: "subagent", action: "allow", agent: "a b", path: "." },
     { kind: "subagent", action: "allow", tool: "read" }, { kind: "tool", action: "allow", extra: "x" },
     { kind: "tool", action: "allow", path: 1 }, { kind: "tool", action: "allow", tool: "" },
     { kind: "subagent", action: "allow", agent: "x", maxConcurrent: 0 },

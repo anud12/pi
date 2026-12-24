@@ -16,7 +16,7 @@ export type AgentPermission =
  | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string;
    /** mcp.json-style server config (command or url plus options). */
    options: Record<string, unknown> }
- | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent?: string; path: string;
+ | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent: string; path: string;
    /** Per-parallel-call concurrency cap for a named delegated agent. */
    maxConcurrent?: number };
 
@@ -243,6 +243,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    }
    if (typeof rule.path !== "string" || !(rule.path as string).trim()) return fail(`permissions[${i}] must specify a non-empty path`);
    if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) return fail(`permissions[${i}] (kind tool) must specify the tool it covers`);
+   if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) return fail(`permissions[${i}] (kind subagent) must declare the agent it covers (a name or *)`);
    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);

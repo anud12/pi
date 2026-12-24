@@ -77,6 +77,7 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     }
     if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
     if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) throw new Error("Invalid agent permission");
+    if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
     const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
     for (const key of selectors) {

@@ -38,7 +38,7 @@ const denied = (result) => assert.equal(result?.block, true);
 test("embedded principals use built-in rules and ignore serialized project rules", async (t) => {
   const f = await fixture(t);
   process.env.PI_PERMISSION_AGENT = "blank";
-  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", action: "deny" }, { kind: "subagent", action: "deny" }]);
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", action: "deny" }, { kind: "subagent", agent: "*", action: "deny" }]);
   allowed(await f.hooks.tool_call(tool("bash", { command: "echo ok" }), f.ctx));
   allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
   f.select(embeddedAgents().find((agent) => agent.name === "blank"));
@@ -94,7 +94,7 @@ test("child project permissions are validated, default deny, and never load repo
 
 test("ask, user bash and malformed input fail safely", async (t) => {
   const f = await fixture(t);
-  f.select(project([{ kind: "command", action: "ask" }, { kind: "subagent", action: "allow" }]));
+  f.select(project([{ kind: "command", action: "ask" }, { kind: "subagent", agent: "*", action: "allow" }]));
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, f.ctx)).result.exitCode, 1);
   allowed(await f.hooks.user_bash({ command: "echo x" }, { ...f.ctx, hasUI: true, ui: { confirm: async () => true } }));
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, { ...f.ctx, hasUI: true, ui: {} })).result.exitCode, 1);
