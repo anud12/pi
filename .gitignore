@@ -2,36 +2,14 @@
 /*
 !/.gitignore
 !/README.md
+!/package.json
+!/package-lock.json
 !/agent/
 /agent/*
 !/agent/settings.json
 !/agent/models.json
 !/agent/permissions.json
-!/agent/bin/
-/agent/bin/*
-!/agent/bin/pi-tui
-!/agent/bin/pi-tui.cmd
-!/agent/bin/pi-tui.ps1
 !/agent/extensions/
-!/agent/ui/
-
-# Allow UI rewrite source: protocol, bridge, ratatui frontend.
-/agent/ui/**
-!/agent/ui/*.ts
-!/agent/ui/*.md
-!/agent/ui/package.json
-!/agent/ui/pi-workspace.ps1
-!/agent/ui/docs/
-!/agent/ui/docs/*.md
-!/agent/ui/conpty.py
-!/agent/ui/workspace-console.py
-!/agent/ui/protocol/
-!/agent/ui/protocol/*.ts
-!/agent/ui/frontend/
-!/agent/ui/frontend/Cargo.toml
-!/agent/ui/frontend/Cargo.lock
-!/agent/ui/frontend/src/
-!/agent/ui/frontend/src/*.rs
 
 # Allow source and package metadata in extensions, not runtime data or dependencies.
 /agent/extensions/**/*

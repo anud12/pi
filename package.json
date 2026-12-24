@@ -1,0 +1,9 @@
+{
+  "name": "pi-config",
+  "private": true,
+  "description": "Personal Pi agent configuration: extensions, models, and launchers",
+  "workspaces": [
+    "agent/extensions/subagent",
+    "agent/extensions/browser"
+  ]
+}

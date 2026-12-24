@@ -1,7 +1,7 @@
 # pi
 
-Personal Pi agent configuration: extensions (subagent, browser, paste-files), model
-definitions, and the pi-tui launcher.
+Personal Pi agent configuration: extensions (subagent, browser, paste-files) and
+model definitions.
 
 ## Setup
 
@@ -25,7 +25,13 @@ Initialize the tracked packages by installing their dependencies:
 ```sh
 cd agent/extensions/subagent && npm install
 cd ../browser && npm install
-cd ../../ui && npm install
+```
+
+Or, since the repo root defines npm workspaces, a single install at the root is
+equivalent:
+
+```sh
+npm install
 ```
 
 Then make the `agent` folder your Pi agent directory (defaults to `~/.pi/agent` on
@@ -59,13 +65,3 @@ npm test
 ```
 
 Expected: 60 tests, all passing.
-
-## Launch
-
-Use the tracked launchers in `agent/bin/`:
-
-- `pi-tui` — shell launcher (Windows: `pi-tui.cmd` / `pi-tui.ps1`, which call
-  `agent/ui/pi-workspace.ps1`)
-
-The stock `pi`, `pi.cmd`, `pi.ps1`, and bundled `fd.exe` / `rg.exe` binaries in
-`agent/bin/` are gitignored install artifacts and are not part of the clone.
