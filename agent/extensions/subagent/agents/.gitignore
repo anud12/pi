@@ -1,0 +1,4 @@
+# Default-deny: track only the blank agent definition.
+/*
+!/.gitignore
+!/blank.yaml
