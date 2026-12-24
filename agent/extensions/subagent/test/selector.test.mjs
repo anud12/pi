@@ -13,6 +13,7 @@ after(() => rmSync(tempAgentDir, { recursive: true, force: true }));
 function harness(initialEntries = [], available = [
   { provider: "openai", id: "gpt-6-luna", name: "GPT-6 Luna" },
   { provider: "local-llama-thinking", id: "192.168.1.10_thinking", name: "Local Llama" },
+  { provider: "local", id: "192.168.1.10", name: "Local Qwen" },
 ], cwd = ".") {
   const hooks = {};
   const commands = {};
@@ -147,12 +148,17 @@ test("footer displays saved slots at startup and clears them on unbind", async (
   const h = harness([], undefined, fixtureRoot);
   const statuses = {};
   h.ctx.ui.setStatus = (key, value) => { statuses[key] = value; };
+  // blank declares `slot: worker`, so its slot stays listed even when unbound.
   assert.equal(saveSlotBinding("coder", "fixture-worker"), true);
   await h.hooks.session_start({ reason: "startup" }, h.ctx);
-  assert.equal(statuses["agent-slots"], "coder: fixture-worker");
+  assert.equal(statuses["agent-slots"], "coder: fixture-worker · worker: (unbound)");
   saveSlotBinding("coder");
+  saveSlotBinding("worker", "blank");
   await h.hooks.session_start({ reason: "startup" }, h.ctx);
-  assert.equal(statuses["agent-slots"], undefined);
+  assert.equal(statuses["agent-slots"], "worker: blank");
+  saveSlotBinding("worker");
+  await h.hooks.session_start({ reason: "startup" }, h.ctx);
+  assert.equal(statuses["agent-slots"], "worker: (unbound)");
 });
 
 test("an unavailable model leaves the current agent and tools unchanged", async () => {

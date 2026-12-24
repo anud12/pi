@@ -9,9 +9,9 @@
 # agents stay local unless you un-ignore them.
 name: blank
 description: General-purpose blank agent
-# model: local-llama-thinking/192.168.1.10_thinking  # optional; "provider/id" from agent/models.json
-# slot: worker         # optional; fill an abstract subagent slot (see slots.ts)
-# sideAgent: assistant # optional; feed this agent's session into a Side Agent profile
+model: local/192.168.1.10  # "provider/id" from agent/models.json
+slot: worker               # fill an abstract subagent slot (see slots.ts)
+sideAgent: assistant       # feed this agent's session into a Side Agent profile
 
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (capability tools such as
@@ -37,23 +37,12 @@ permissions:
   - { kind: command, tool: user_bash,  command: "**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, action: allow }
-  # MCP servers available to this agent (command or url + covering tool rules):
-  # mcp:
-  #   example:
-  #     command: python
-  #     args: [server.py]
-  #     permissions:
-  #       - { kind: tool, tool: "mcp__example__*", path: "**", action: allow }
+  # MCP servers available to this agent (command or url + covering tool rules)
+mcp:
+  example:
+    command: python
+    args: [server.py]
+    permissions:
+      - { kind: tool, tool: "mcp__example__*", path: "**", action: allow }
 systemPrompt: |-
-  # General-purpose assistant
-
-  You are blank, a capable general-purpose agent for coding, research and file work.
-
-  ## Style
-  - Answer in standard detail.
-  - Prefer short, direct answers; expand when the task calls for it.
-
-  ## Working style
-  - Inspect before editing: read the relevant files first.
-  - Keep changes minimal and consistent with the surrounding code.
-  - Verify work by running the relevant tests or commands when available.
+  General-purpose assistant
