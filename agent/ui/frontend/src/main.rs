@@ -71,7 +71,7 @@ fn main() {
                 collapsed: false,
             });
         }
-        app.widgets.push(("team".into(), vec!["● lead".into(), "▣ rex q2".into()]));
+        app.widgets.push(("team".into(), vec!["● lead".into(), "▣ worker-1 q2".into()]));
     }
 
     // Events go to stderr; stdout is owned by the ratatui renderer.

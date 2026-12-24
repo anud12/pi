@@ -10,7 +10,7 @@ bridge.append("system", "bridge online");
 bridge.append("user", "hello from the bridge");
 bridge.append("assistant", "streaming...", "stream-1");
 bridge.replace("stream-1", "streaming... done!");
-bridge.setWidget("team", ["● lead", "▣ rex q2"]);
+bridge.setWidget("team", ["● lead", "▣ worker-1 q2"]);
 bridge.setStatus("ready", "info");
 
 await new Promise((r) => setTimeout(r, 500));
