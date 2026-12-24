@@ -1,6 +1,7 @@
 # Default-deny: track only the listed Pi configuration and extension source.
 /*
 !/.gitignore
+!/README.md
 !/agent/
 /agent/*
 !/agent/settings.json
