@@ -16,8 +16,6 @@ export interface AgentDeclaration {
   model?: string;
   systemPrompt: string;
   permissions?: AgentPermission[];
-  /** Opt in to forwarding new live messages to a global Side Agent profile. */
-  sideAgent?: string;
 }
 
 /** Returns the declaration unchanged, preserving its inferred type. */

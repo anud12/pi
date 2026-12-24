@@ -10,7 +10,6 @@
 name: blank
 description: General-purpose blank agent
 model: local/192.168.1.10  # "provider/id" from agent/models.json
-sideAgent: assistant       # feed this agent's session into a Side Agent profile
 
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (capability tools such as

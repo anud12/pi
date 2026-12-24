@@ -3,7 +3,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { discoverAgents, embeddedAgents, effectivePermissions, toolsFromPermissions, type AgentConfig, type AgentDiscoveryResult } from "./agents.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 import { parseModelSpec } from "./model-spec.ts";
-import { takeSideReturn } from "./side-nav.ts";
 
 /** Custom session entry type that records the agent selected in a session. */
 const SELECTED_ENTRY = "subagent-selected";
@@ -11,7 +10,6 @@ const SELECTED_ENTRY = "subagent-selected";
 export function registerAgentSelector(
 	pi: ExtensionAPI,
 	authorize: LocalAuthorizer,
-	onSelect?: (agent: AgentConfig, ctx: ExtensionContext) => Promise<void>,
 ): () => AgentConfig | undefined {
 	// Delegated processes already receive their own prompt and permission identity.
 	let selected: AgentConfig | undefined = process.env.PI_PERMISSION_AGENT
@@ -83,7 +81,6 @@ export function registerAgentSelector(
 			return;
 		}
 		if (!(await applyToSession(agent, ctx))) return;
-		await onSelect?.(agent, ctx);
 	};
 
 	/** The most recently recorded agent selection in this session, if any. */
@@ -97,14 +94,10 @@ export function registerAgentSelector(
 		return undefined;
 	};
 
-	pi.on("session_start", async (event, ctx) => {
+	pi.on("session_start", async (_event, ctx) => {
 		if (!process.env.PI_PERMISSION_AGENT) {
-			// Returning from a Side Agent visit selects its agent; otherwise the
-			// agent recorded in this session is restored (reload, resume, fork).
-			const returning = event.reason === "resume"
-				? takeSideReturn(event.previousSessionFile, ctx.sessionManager.getSessionFile())
-				: undefined;
-			const saved = returning ?? lastPersistedAgent(ctx);
+			// Restore the agent recorded in this session (reload, resume, fork).
+			const saved = lastPersistedAgent(ctx);
 			if (saved) {
 				await selectAgent(saved, ctx);
 				if (selected?.name !== saved)

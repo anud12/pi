@@ -24,8 +24,6 @@ export interface AgentDeclaration {
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
- /** Opt in to forwarding new live messages to this global Side Agent profile. */
- sideAgent?: string;
  /**
   * MCP servers the agent registers for its session. Each entry is an
   * mcp.json-style server config plus a non-empty `permissions` array whose
@@ -68,7 +66,6 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAliasResolver } from "./jiti-resolver.mjs";
 import * as localApi from "./local-api.ts";
-import { SIDE_NAME } from "./side-nav.ts";
 
 export type AgentScope = "user" | "project" | "both";
 export interface AgentConfig extends AgentDeclaration {
@@ -151,8 +148,8 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
   if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
    throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
   }
-  if (agent.sideAgent !== undefined && (typeof agent.sideAgent !== "string" || !SIDE_NAME.test(agent.sideAgent))) {
-   throw new Error(`Invalid agent declaration in ${file}: sideAgent must be a valid global profile name`);
+  if (agent.sideAgent !== undefined) {
+   throw new Error(`Invalid agent declaration in ${file}: sideAgent has been removed; Side Agent functionality is gone`);
   }
   if ("tools" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: tools has been removed; the tool set is derived from the permissions rules`);
@@ -261,7 +258,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (typeof decl.systemPrompt !== "string" || !decl.systemPrompt.trim()) return fail("systemPrompt must be a non-empty string");
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
  if ("tools" in decl) return fail("tools has been removed; the tool set is derived from the permissions rules");
- if (decl.sideAgent !== undefined && (typeof decl.sideAgent !== "string" || !SIDE_NAME.test(decl.sideAgent))) return fail("sideAgent must be a valid global profile name");
+ if (decl.sideAgent !== undefined) return fail("sideAgent has been removed; Side Agent functionality is gone");
  if (decl.slot !== undefined) return fail("slot has been removed; invoke agents by name");
  if (decl.permissions !== undefined) {
   if (!Array.isArray(decl.permissions)) return fail("permissions must be an array");

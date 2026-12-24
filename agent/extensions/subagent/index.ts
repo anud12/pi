@@ -14,7 +14,6 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { registerPermissions } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
-import { registerSideAgent, sideLink, sideProfileAgent } from "./side-agent.ts";
 import { parseModelSpec } from "./model-spec.ts";
 import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { mapWithAgentLimits } from "./concurrency.ts";
@@ -95,9 +94,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	const authorize = createLocalTrust();
-	const getSelectedAgent = registerAgentSelector(pi, authorize, (agent, ctx) => activateSideAgent(agent, ctx));
-	const activateSideAgent = registerSideAgent(pi, getSelectedAgent);
-	registerPermissions(pi, (ctx) => sideLink(ctx) ? sideProfileAgent(ctx) : getSelectedAgent());
+	const getSelectedAgent = registerAgentSelector(pi, authorize);
+	registerPermissions(pi, () => getSelectedAgent());
 	// Agent-declared MCP servers follow the selected agent; delegated child
 	// processes register the servers of their delegated agent identity.
 	pi.on("session_start", () => {
@@ -107,8 +105,7 @@ export default function (pi: ExtensionAPI) {
 			delegated ? embeddedAgents().find((agent) => agent.name === delegated) : getSelectedAgent(),
 		);
 	});
-	pi.on("before_agent_start", (_event, ctx) => {
-		if (sideLink(ctx)) return; // Side sessions sync their agent's own servers.
+	pi.on("before_agent_start", (_event) => {
 		syncAgentMcpServers(pi, getSelectedAgent());
 	});
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
