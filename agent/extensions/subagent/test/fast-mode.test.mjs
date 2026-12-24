@@ -16,7 +16,7 @@ test("priority service tier is scoped to the selected OpenAI model", () => {
   const hook = handlers.before_provider_request;
   const prior = process.env.PI_SUBAGENT_OPENAI_FAST;
   const priorAgent = process.env.PI_PERMISSION_AGENT;
-  process.env.PI_PERMISSION_AGENT = "project-write";
+  process.env.PI_PERMISSION_AGENT = "blank";
   try {
     const event = { payload: { model: "gpt-6-luna" } };
     const ctx = { model: { provider: "openai", id: "gpt-6-luna" } };

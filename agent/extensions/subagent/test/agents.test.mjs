@@ -10,7 +10,7 @@ import { discoverAgents, effectivePermissions, embeddedAgents, loadAgentDocument
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
-  for (const name of ["blank", "project-dispatch", "project-execute", "project-inspect", "project-write"]) {
+  for (const name of ["blank"]) {
     assert.ok(agents.some((agent) => agent.name === name), name);
   }
   assert.equal(new Set(agents.map((agent) => agent.name)).size, agents.length);
@@ -49,54 +49,6 @@ test("blank permits all action kinds", async () => {
     { kind: "command", tool: "user_bash", command: "**", action: "allow" },
     { kind: "subagent", action: "allow" },
   ]);
-});
-
-for (const [dispatcherName, workerNames] of [
-  ["project-dispatch", ["project-execute", "project-inspect", "project-write"]],
-]) {
-  test(`dispatcher ${dispatcherName} can use notes tools and delegate to project agents`, async () => {
-    const dispatcher = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === dispatcherName);
-    const tools = ["read", "grep", "find", "ls", "write"];
-    assert.equal(dispatcher.model, "local-llama-thinking/192.168.1.10_thinking", dispatcherName);
-    assert.deepEqual(toolsFromPermissions(effectivePermissions(dispatcher)), [...(dispatcherName === "project-dispatch" ? ["bash"] : []), ...tools, "subagent"]);
-    if (dispatcherName === "project-dispatch") {
-      assert.deepEqual(dispatcher.permissions.filter((rule) => rule.kind === "command"),
-        ["dir", "ls", "pwd", "find", "grep"].map((command) => ({ kind: "command", tool: "bash", command, action: "allow" })));
-    }
-    for (const tool of dispatcherName === "project-dispatch" ? ["read", "grep", "find", "ls"] : ["read"]) {
-      for (const p of dispatcherName === "project-dispatch" ? [".", "./**, ~/.pi/**"] : [".", "./**"]) {
-        assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === p && rule.action === "allow"));
-      }
-    }
-    for (const tool of tools) {
-      for (const suffix of ["", "/**"]) {
-        assert.ok(dispatcher.permissions.some((rule) => rule.kind === "tool" && rule.tool === tool && rule.path === `C:/Users/acriha/.config/opencode/coordinator_notes${suffix}` && rule.action === "allow"));
-      }
-    }
-    for (const option of ["inspector", "executor", "writer"]) {
-      assert.ok(dispatcher.permissions.some((rule) => rule.kind === "subagent" && rule.agent === `{{${option}}}` && rule.action === "allow" && rule.maxConcurrent === 1), option);
-    }
-    assert.ok(workerNames.every((agent) => (dispatcher.configOptions ?? []).some((option) => option.choices.includes(agent))));
-  });
-}
-
-test("project workers allow project and handoff paths and unrestricted commands", async () => {
-  const agents = (await discoverAgents(".", "user")).agents;
-  for (const name of ["project-execute", "project-inspect"]) {
-    const agent = agents.find((item) => item.name === name);
-    assert.equal(toolsFromPermissions(effectivePermissions(agent)), null);
-    assert.equal(
-      agent.model,
-      { "project-execute": "local-llama-thinking/192.168.1.10_thinking", "project-inspect": "local-llama-thinking/192.168.1.10_thinking" }[name],
-      name,
-    );
-    for (const p of [".", "./**", "C:/Users/acriha/.config/opencode/coordinator_notes", "C:/Users/acriha/.config/opencode/coordinator_notes/**"]) {
-      assert.ok(agent.permissions.some((rule) => rule.kind === "tool" && rule.path === p && rule.action === "allow"));
-    }
-    assert.ok(agent.permissions.some((rule) => rule.kind === "command" && rule.action === "allow" && rule.command === undefined));
-    assert.ok(agent.permissions.some((rule) => rule.kind === "subagent" && rule.action === "deny" && rule.agent === undefined));
-  }
-  assert.equal(agents.find((agent) => agent.name === "project-inspect").model, "local-llama-thinking/192.168.1.10_thinking");
 });
 
 test("a yaml file may hold several agents separated by --- documents", () => {

@@ -8,37 +8,52 @@ import { test, after } from "node:test";
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(path.join(tmpdir(), "subagent-dispatch-exec-"));
 after(() => rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true }));
 
-const { embeddedAgents, effectivePermissions } = await import("../agents.ts");
+const { effectivePermissions } = await import("../agents.ts");
 const { loadAgentConfig, saveAgentConfig } = await import("../agent-config.ts");
 
-const dispatch = embeddedAgents().find((agent) => agent.name === "project-dispatch");
+// Fixture dispatcher using the same declarative pattern as a real dispatcher
+// agent (select option + {{id}} placeholders), without depending on any
+// agent file tracked in git.
+const dispatch = {
+  name: "fixture-dispatch",
+  description: "Fixture dispatcher",
+  systemPrompt: "Delegate the work to {{executor}}.",
+  configOptions: [
+    { id: "executor", label: "Executing agent", type: "select", choices: ["worker-a", "worker-b"], defaultValue: "worker-a" },
+  ],
+  permissions: [
+    { kind: "subagent", agent: "worker-a", path: ".", action: "allow", maxConcurrent: 1 },
+    { kind: "subagent", agent: "{{executor}}", path: ".", action: "allow", maxConcurrent: 1 },
+    { kind: "subagent", agent: "worker-b", path: ".", action: "allow", maxConcurrent: 1 },
+  ],
+};
 
 function subagentRules(agent) {
   return effectivePermissions(agent).filter((rule) => rule.kind === "subagent");
 }
 
-test("project-dispatch exposes a configurable executing agent", () => {
+test("a dispatcher exposes a configurable executing agent", () => {
   const option = (dispatch.configOptions ?? []).find((candidate) => candidate.id === "executor");
-  assert.ok(option, "dispatch declares an executor option");
+  assert.ok(option, "dispatcher declares an executor option");
   assert.deepEqual(option.type, "select");
-  assert.ok(option.choices.includes("project-execute"));
-  assert.ok(option.choices.includes("project-inspect"));
-  assert.equal(option.defaultValue, "project-execute");
+  assert.ok(option.choices.includes("worker-a"));
+  assert.ok(option.choices.includes("worker-b"));
+  assert.equal(option.defaultValue, "worker-a");
 });
 
-test("the executor defaults to project-execute", () => {
-  saveAgentConfig("project-dispatch", {});
+test("the executor defaults to its declared default", () => {
+  saveAgentConfig("fixture-dispatch", {});
   const rules = subagentRules(dispatch);
-  assert.deepEqual(rules.map((rule) => rule.agent), ["project-inspect", "project-execute", "project-write"]);
+  assert.deepEqual(rules.map((rule) => rule.agent), ["worker-a", "worker-a", "worker-b"]);
   assert.ok(rules.every((rule) => rule.maxConcurrent === 1));
 });
 
 test("configuring the executor re-points the subagent allow rule", () => {
-  saveAgentConfig("project-dispatch", { executor: "project-inspect" });
+  saveAgentConfig("fixture-dispatch", { executor: "worker-b" });
   const rules = subagentRules(dispatch);
-  assert.deepEqual(rules.map((rule) => rule.agent), ["project-inspect", "project-inspect", "project-write"]);
+  assert.deepEqual(rules.map((rule) => rule.agent), ["worker-a", "worker-b", "worker-b"]);
   assert.ok(rules.every((rule) => rule.maxConcurrent === 1));
-  saveAgentConfig("project-dispatch", {});
+  saveAgentConfig("fixture-dispatch", {});
 });
 
 test("the dispatch prompt names the executing agent via a placeholder", () => {
@@ -46,14 +61,14 @@ test("the dispatch prompt names the executing agent via a placeholder", () => {
   const render = () => {
     let prompt = dispatch.systemPrompt;
     for (const option of dispatch.configOptions ?? []) {
-      const value = loadAgentConfig("project-dispatch")[option.id];
+      const value = loadAgentConfig("fixture-dispatch")[option.id];
       if (typeof value === "string" && value.trim()) prompt = prompt.split(`{{${option.id}}}`).join(value);
     }
     return prompt;
   };
-  saveAgentConfig("project-dispatch", { executor: "project-inspect" });
-  assert.ok(render().includes("project-inspect"));
+  saveAgentConfig("fixture-dispatch", { executor: "worker-b" });
+  assert.ok(render().includes("worker-b"));
   assert.ok(!render().includes("{{executor}}"));
-  saveAgentConfig("project-dispatch", {});
+  saveAgentConfig("fixture-dispatch", {});
   assert.ok(render().includes("{{executor}}"), "placeholder remains when unset");
 });

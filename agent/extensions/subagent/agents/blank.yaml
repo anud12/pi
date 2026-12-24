@@ -1,5 +1,41 @@
+# blank — the default general-purpose agent and the reference example for
+# extending the subagent extension.
+#
+# TO EXTEND: copy this file to a new name (e.g. `my-agent.yaml`), change
+# `name` below (the name used for delegation, not the filename), and adjust
+# the fields. One file may hold several agents separated by `---` documents.
+# Files in this folder are discovered automatically; run /reload afterwards.
+# This folder's .gitignore tracks only `blank.yaml`, so your own example
+# agents stay local unless you un-ignore them.
 name: blank
 description: General-purpose blank agent
+# model: local-llama-thinking/192.168.1.10_thinking  # optional; "provider/id" from agent/models.json
+# slot: worker         # optional; fill an abstract subagent slot (see slots.ts)
+# sideAgent: assistant # optional; feed this agent's session into a Side Agent profile
+
+# One configurable option, demonstrated end-to-end: the value is saved per
+# agent, edited via /configure-agent-current, and referenced as a
+# {{id}} placeholder below (systemPrompt and permission fields).
+# `input` options stay out of the footer; `select` options appear in the
+# "agent-slots" status when the agent is selected:
+configOptions:
+  - id: detail
+    label: Answer detail
+    type: input
+    placeholder: e.g. concise, standard, or detailed
+    defaultValue: standard
+#   - id: tone            # select example (choices are validated at discovery)
+#     label: Tone
+#     type: select
+#     choices: [terse, friendly, formal]
+#     defaultValue: friendly
+
+# Permission rules derive the agent's tool set. Kinds:
+#   tool     -> a path glob plus the tool it grants (capability tools such as
+#               codemode/browser take no path argument, so no path rule)
+#   command  -> a bash command glob (bash / powershell / user_bash)
+#   subagent -> delegation; may add `path` to scope and `maxConcurrent` to limit
+# Actions: allow | ask | deny. Later rules refine earlier ones.
 permissions:
   # file tools
   - { kind: tool, tool: read,  path: "**", action: allow }
@@ -16,7 +52,25 @@ permissions:
   - { kind: command, tool: bash,       command: "**", action: allow }
   - { kind: command, tool: powershell, command: "**", action: allow }
   - { kind: command, tool: user_bash,  command: "**", action: allow }
-  # delegation
+  # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, action: allow }
+  # MCP servers available to this agent (command or url + covering tool rules):
+  # mcp:
+  #   example:
+  #     command: python
+  #     args: [server.py]
+  #     permissions:
+  #       - { kind: tool, tool: "mcp__example__*", path: "**", action: allow }
 systemPrompt: |-
-  General-purpose assistant.
+  # General-purpose assistant
+
+  You are blank, a capable general-purpose agent for coding, research and file work.
+
+  ## Style
+  - Answer in {{detail}} detail.
+  - Prefer short, direct answers; expand when the task calls for it.
+
+  ## Working style
+  - Inspect before editing: read the relevant files first.
+  - Keep changes minimal and consistent with the surrounding code.
+  - Verify work by running the relevant tests or commands when available.

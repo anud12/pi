@@ -37,10 +37,10 @@ const denied = (result) => assert.equal(result?.block, true);
 
 test("embedded principals use built-in rules and ignore serialized project rules", async (t) => {
   const f = await fixture(t);
-  process.env.PI_PERMISSION_AGENT = "project-inspect";
-  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", action: "deny" }]);
+  process.env.PI_PERMISSION_AGENT = "blank";
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", action: "deny" }, { kind: "subagent", action: "deny" }]);
   allowed(await f.hooks.tool_call(tool("bash", { command: "echo ok" }), f.ctx));
-  denied(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
   f.select(embeddedAgents().find((agent) => agent.name === "blank"));
   allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
 });
