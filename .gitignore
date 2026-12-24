@@ -12,6 +12,11 @@
 !/agent/bin/
 /agent/bin/*
 !/agent/bin/pi-launcher.js
+!/agent/install/
+/agent/install/**
+!/agent/install/current-version
+!/agent/install/releases/
+!/agent/install/releases/**
 !/agent/extensions/
 
 # Allow source and package metadata in extensions, not runtime data or dependencies.

@@ -72,11 +72,8 @@ Expected: 60 tests, all passing.
 npm start
 ```
 
-This runs `agent/bin/pi-launcher.js`, which launches the managed pi release using
-this checkout's `agent/` folder as the agent directory (settings, models, and
-extensions all come from the clone).
-
-A fresh clone has no `agent/install/` yet (the managed release is an install
-artifact, like `node_modules`). Provide it once by running the Pi installer
-(https://pi.dev) with this checkout's `agent/` as the agent dir, or by copying an
-existing `agent/install/` folder in. Then `npm start` works.
+This runs `agent/bin/pi-launcher.js`, which launches pi using this checkout's
+`agent/` folder as the agent directory (settings, models, and extensions all come
+from the clone). The pi release itself is vendored in git under
+`agent/install/releases/`, so no installer or global pi is needed; a global
+`npm install` is only required for the extension test suites.
