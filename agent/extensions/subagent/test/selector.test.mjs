@@ -4,7 +4,6 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { registerAgentSelector } from "../selector.ts";
-import { saveSlotBinding } from "../slots.ts";
 
 const tempAgentDir = mkdtempSync(path.join(tmpdir(), "selector-status-"));
 process.env.PI_CODING_AGENT_DIR = tempAgentDir;
@@ -142,23 +141,6 @@ test("delegated processes retain their own agent identity", async () => {
     if (previous === undefined) delete process.env.PI_PERMISSION_AGENT;
     else process.env.PI_PERMISSION_AGENT = previous;
   }
-});
-
-test("footer displays saved slots at startup and clears them on unbind", async () => {
-  const h = harness([], undefined, fixtureRoot);
-  const statuses = {};
-  h.ctx.ui.setStatus = (key, value) => { statuses[key] = value; };
-  // blank declares `slot: worker`, so its slot stays listed even when unbound.
-  assert.equal(saveSlotBinding("coder", "fixture-worker"), true);
-  await h.hooks.session_start({ reason: "startup" }, h.ctx);
-  assert.equal(statuses["agent-slots"], "coder: fixture-worker · worker: (unbound)");
-  saveSlotBinding("coder");
-  saveSlotBinding("worker", "blank");
-  await h.hooks.session_start({ reason: "startup" }, h.ctx);
-  assert.equal(statuses["agent-slots"], "worker: blank");
-  saveSlotBinding("worker");
-  await h.hooks.session_start({ reason: "startup" }, h.ctx);
-  assert.equal(statuses["agent-slots"], "worker: (unbound)");
 });
 
 test("an unavailable model leaves the current agent and tools unchanged", async () => {

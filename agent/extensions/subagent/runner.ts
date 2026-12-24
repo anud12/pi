@@ -7,7 +7,6 @@ import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-co
 import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, toolsFromPermissions } from "./agents.ts";
-import { resolveAgentName } from "./slots.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
 import { canonicalCwd, localTrustKey, LOCAL_TRUST_ENV } from "./local-trust.ts";
 
@@ -100,13 +99,12 @@ export interface ResolvedAgent {
 export async function resolveAgent(defaultCwd: string, scope: AgentScope, name: string, cwd?: string, projectCodeApproved = false): Promise<ResolvedAgent> {
 	const effectiveCwd = path.resolve(defaultCwd, cwd ?? ".");
 	const discovery = await discoverAgents(effectiveCwd, scope, undefined, { allowProjectCode: projectCodeApproved });
-	// A slot name (such as "coder") resolves to the concrete agent bound to it.
-	const resolution = resolveAgentName(discovery.agents, name);
+	const agent = discovery.agents.find((candidate) => candidate.name === name);
 	return {
-		agent: resolution.agent,
+		agent,
 		available: discovery.agents,
 		cwd: effectiveCwd,
-		errors: resolution.error ? [...discovery.errors, resolution.error] : discovery.errors,
+		errors: discovery.errors,
 		projectApprovalKey: projectCodeApproved ? localTrustKey(effectiveCwd) : undefined,
 	};
 }

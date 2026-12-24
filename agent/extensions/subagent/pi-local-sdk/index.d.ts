@@ -16,12 +16,6 @@ export interface AgentDeclaration {
   model?: string;
   systemPrompt: string;
   permissions?: AgentPermission[];
-  /**
-   * The subagent slot this agent fills. Invocations may use the slot name
-   * instead of the agent name; the active agent per slot is configured via
-   * /configure-agent-current.
-   */
-  slot?: string;
   /** Opt in to forwarding new live messages to a global Side Agent profile. */
   sideAgent?: string;
 }

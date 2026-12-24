@@ -1,12 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { discoverAgents, embeddedAgents, effectivePermissions, toolsFromPermissions, type AgentConfig, type AgentDiscoveryResult } from "./agents.ts";
-import { loadSlotBindings, resolveAgentName, saveSlotBinding } from "./slots.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 import { parseModelSpec } from "./model-spec.ts";
 import { takeSideReturn } from "./side-nav.ts";
-
-type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
 
 /** Custom session entry type that records the agent selected in a session. */
 const SELECTED_ENTRY = "subagent-selected";
@@ -22,7 +19,7 @@ export function registerAgentSelector(
 		: embeddedAgents().find((agent) => agent.name === "blank");
 	let originalTools: string[] | undefined;
 
-	// Discovery with project-local approval; shared by /agent and /configure-agent-current.
+	// Discovery with project-local approval; shared by /agent.
 	const discoverWithApproval = async (ctx: ExtensionContext): Promise<AgentDiscoveryResult> => {
 		let allowed = false;
 		const local = await discoverAgents(ctx.cwd, "user");
@@ -67,65 +64,6 @@ export function registerAgentSelector(
 		return true;
 	};
 
-	// Keep footer updates independent of project-code discovery: saved bindings
-	// can be displayed safely on startup without prompting for project trust.
-	let knownAgents = embeddedAgents();
-	const refreshSlotsStatus = (ctx: ExtensionContext, discovery?: AgentDiscoveryResult) => {
-		if (discovery) knownAgents = discovery.agents;
-		const bindings = loadSlotBindings();
-		const slots = new Set(Object.keys(bindings));
-		for (const agent of knownAgents) if (agent.slot) slots.add(agent.slot);
-		const items = [...slots].sort((a, b) => a.localeCompare(b))
-			.map((slot) => `${slot}: ${bindings[slot] ?? "(unbound)"}`);
-		ctx.ui.setStatus("agent-slots", items.length ? items.join(" · ") : undefined);
-	};
-
-	const configureAgent: CommandHandler = async (_args, ctx) => {
-		const targetName = selected?.name;
-		if (!targetName) {
-			ctx.ui.notify("No agent selected yet; choose one with /agent first.", "warning");
-			return;
-		}
-		const discovery = await discoverWithApproval(ctx);
-		const agent = discovery.agents.find((candidate) => candidate.name === targetName);
-		if (!agent) {
-			ctx.ui.notify(
-				`Unknown agent: ${targetName}. Available: ${discovery.agents.map((item) => item.name).join(", ")}`,
-				"error",
-			);
-			return;
-		}
-		// When this agent fills a slot, the menu offers the slot's active-agent binding.
-		const slot = agent.slot;
-		if (!slot) {
-			ctx.ui.notify(`${agent.name} does not fill a slot; nothing to configure.`, "info");
-			return;
-		}
-		const slotCandidates = discovery.agents.filter((candidate) => candidate.slot === slot);
-		const slotEntry = () => `slot ${slot} — active agent: ${loadSlotBindings()[slot] ?? "unbound"}`;
-		if (!ctx.hasUI) {
-			ctx.ui.notify(`${agent.name} configuration: ${slotEntry()}`, "info");
-			return;
-		}
-		for (;;) {
-			// The slot entry is recomputed each pass so it shows the current binding.
-			const choice = (
-				await ctx.ui.select(`Configure agent: ${agent.name} — Esc to cancel`, [slotEntry(), "done"])
-			) ?? "";
-			if (!choice || choice === "done") break;
-			const slotOptions = [...slotCandidates.map((candidate) => candidate.name), "clear binding"];
-			const picked = await ctx.ui.select(`Slot ${slot} — choose the agent that fills it`, slotOptions);
-			if (picked === undefined) continue;
-			const cleared = picked === "clear binding";
-			const persisted = cleared ? saveSlotBinding(slot) : saveSlotBinding(slot, picked);
-			ctx.ui.notify(
-				persisted ? `Slot ${slot} → ${cleared ? "unbound" : picked}.` : "Could not persist slot bindings.",
-				persisted ? "info" : "warning",
-			);
-			refreshSlotsStatus(ctx, discovery);
-		}
-	};
-
 	const selectAgent = async (args: string, ctx: ExtensionContext) => {
 		const requested = args.trim();
 		const discovery = await discoverWithApproval(ctx);
@@ -139,19 +77,12 @@ export function registerAgentSelector(
 			name = (await ctx.ui.select("Select agent", agents.map((agent) => agent.name))) ?? "";
 		}
 		if (!name) return;
-		// A slot name (such as "coder") resolves to the concrete agent bound to it.
-		const resolution = resolveAgentName(agents, name);
-		if (resolution.error) {
-			ctx.ui.notify(resolution.error, "error");
-			return;
-		}
-		const agent = resolution.agent;
+		const agent = agents.find((candidate) => candidate.name === name);
 		if (!agent) {
 			ctx.ui.notify(`Unknown agent: ${name}. Available: ${agents.map((item) => item.name).join(", ")}`, "error");
 			return;
 		}
 		if (!(await applyToSession(agent, ctx))) return;
-		refreshSlotsStatus(ctx, discovery);
 		await onSelect?.(agent, ctx);
 	};
 
@@ -181,7 +112,6 @@ export function registerAgentSelector(
 			}
 		}
 		if (selected) ctx.ui.setStatus("selected-agent", `agent: ${selected.name}`);
-		refreshSlotsStatus(ctx);
 	});
 
 	pi.on("before_agent_start", async (event) => {
@@ -192,10 +122,6 @@ export function registerAgentSelector(
 	pi.registerCommand("agent", {
 		description: "Choose an agent for the current session",
 		handler: selectAgent,
-	});
-	pi.registerCommand("configure-agent-current", {
-		description: "Configure the currently selected agent (its slot binding, if it fills one)",
-		handler: configureAgent,
 	});
 	return () => selected;
 }

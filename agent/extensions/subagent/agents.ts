@@ -24,12 +24,6 @@ export interface AgentDeclaration {
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
- /**
-  * The subagent slot this agent fills. Invocations may use the slot name
-  * instead of the agent name; the active agent per slot is configured via
-  * /configure-agent-current (see slots.ts).
-  */
- slot?: string;
  /** Opt in to forwarding new live messages to this global Side Agent profile. */
  sideAgent?: string;
  /**
@@ -268,10 +262,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
  if ("tools" in decl) return fail("tools has been removed; the tool set is derived from the permissions rules");
  if (decl.sideAgent !== undefined && (typeof decl.sideAgent !== "string" || !SIDE_NAME.test(decl.sideAgent))) return fail("sideAgent must be a valid global profile name");
- if (decl.slot !== undefined) {
-  if (typeof decl.slot !== "string" || !/^\w[\w.-]*$/.test(decl.slot)) return fail(`slot must be a non-empty string of word characters (got ${JSON.stringify(decl.slot)})`);
-  if (decl.slot === decl.name) return fail("slot must differ from the agent name");
- }
+ if (decl.slot !== undefined) return fail("slot has been removed; invoke agents by name");
  if (decl.permissions !== undefined) {
   if (!Array.isArray(decl.permissions)) return fail("permissions must be an array");
   for (let i = 0; i < decl.permissions.length; i++) {

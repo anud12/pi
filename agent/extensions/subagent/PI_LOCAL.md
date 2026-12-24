@@ -73,7 +73,6 @@ The default entry is `src/index.ts`. Set `pi.entry` in `package.json` to use ano
 | `model` | No | Model reference, such as `provider/model:low`; otherwise the parent model is inherited for delegation. |
 | `tools` | No | Array of enabled tool names. |
 | `permissions` | No | Agent-specific tool, command and subagent rules. No matching rule defaults to deny. |
-| `slot` | No | The subagent slot this agent fills (word characters; must differ from the agent name). Invoking the slot name resolves to the agent currently bound to it; the binding is set from `/configure-agent-current`. See Slots. |
 
 Invalid declarations, permissions, duplicate names or collisions with embedded agents reject the package's entire agent list. Permission rules are evaluated before global and working-directory policy rules; later matching policy rules can override them. Paths in rules are relative to the policy root. For details and limitations, see [PERMISSIONS.md](PERMISSIONS.md).
 
@@ -90,12 +89,6 @@ For the `subagent` tool, choose the scope:
 For example, ask Pi to delegate a review to `local-reviewer` using project scope. The selected principal must have permission to launch the requested subagent; see [PERMISSIONS.md](PERMISSIONS.md).
 
 Discovery results, including errors, are cached. Run `/reload` after changing package code or dependencies. A complete sample is available in [examples/reviewer](examples/reviewer/README.md).
-
-## Slots
-
-A **slot** is an abstract subagent name that an invocation can use instead of a concrete agent name. Concrete agents declare which slot they fill via the `slot` field; all agents sharing a `slot` value are the candidates for it. The active agent per slot is a saved binding (in `slots.json` next to the extension), edited from `/configure-agent-current` while an agent that fills the slot is selected (its menu lists the slot's candidates plus "clear binding").
-
-Resolution order when a name is invoked: an exact agent name always wins; otherwise, if the name is a slot, the saved binding selects the concrete agent. A slot with no binding, or bound to an unavailable agent, is an error listing the slot's candidates. Binding an agent to a slot requires that the agent actually declares that slot.
 
 ## Approval and security
 

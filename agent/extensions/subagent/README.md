@@ -8,8 +8,7 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 - `runner.ts`: subprocess execution and task scheduling.
 - `results.ts`: result types and formatting helpers.
 - `permissions.ts`: deny-by-default tool, command, and subagent policy hooks; see [PERMISSIONS.md](PERMISSIONS.md).
-- `selector.ts`: `/agent` command for applying an agent to the current session, including its configuration menu (which also configures slot bindings).
-- `slots.ts`: subagent slot resolution and binding storage in `slots.json` next to this file.
+- `selector.ts`: `/agent` command for applying an agent to the current session.
 - `agents.ts`: `AgentDeclaration` type, registry and project package discovery.
 - `agents/*.ts`: one file per embedded agent, containing its model, permission rules, and prompt.
 - `pi-local-sdk/`: independently installable `@acriha/pi-local` declaration helper and TypeScript types.
@@ -19,7 +18,7 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view. Child extension UI prompts are cancelled rather than implicitly approved.
 - `test/`: checks for the embedded definitions. Run `npm test` (Node.js 22.18 or newer).
 
-To add an agent, create a file in `agents/`: either a TypeScript module that default-exports an `AgentDeclaration`, or a YAML file with the same fields (`name`, `description`, `systemPrompt`, `model`, `permissions`, `slot`, `sideAgent`). The agent's active tool set is derived from its `permissions` rules: every rule specifies a `path`, each allow/ask tool rule names the tool it grants, and allow subagent rules enable the `subagent` tool. YAML files are discovered automatically from the directory. A YAML file may hold several agents separated by `---` documents; each document is loaded as its own agent. A `.pi_agent.yaml` at a project root drives agent definitions for that project without any code: it is read (data only, no imports) whenever project scope is active, and its documents are validated and registered like package agents.
+To add an agent, create a file in `agents/`: either a TypeScript module that default-exports an `AgentDeclaration`, or a YAML file with the same fields (`name`, `description`, `systemPrompt`, `model`, `permissions`, `sideAgent`). The agent's active tool set is derived from its `permissions` rules: every rule specifies a `path`, each allow/ask tool rule names the tool it grants, and allow subagent rules enable the `subagent` tool. YAML files are discovered automatically from the directory. A YAML file may hold several agents separated by `---` documents; each document is loaded as its own agent. A `.pi_agent.yaml` at a project root drives agent definitions for that project without any code: it is read (data only, no imports) whenever project scope is active, and its documents are validated and registered like package agents.
 
 ## Agents
 
@@ -58,13 +57,7 @@ Opt in from an individual agent declaration by setting `sideAgent: reviewer`, fo
 - Each configured profile has one live transcript shared by all linked main sessions, even across working directories. Use `/side restart` in the assistant or a linked main session to archive the previous transcript and start a fresh conversation at the same shared location. Linked windows pick up the new session automatically and discard buffered messages from the old one. The main transcripts are unchanged, and `/side` in the viewer still returns to the session that opened it. Restart from the attached viewer if another Pi has it open. Older per-directory transcripts are left on disk and are not merged into the live transcript.
 - The feed starts with new messages, not earlier session history. It sends bounded text, including tool-result text, to the profile's model; system messages, thinking, images, and structured tool arguments are not forwarded. Text can still contain secrets. Side transcripts are stored separately under `~/.pi/agent/side-sessions/` and are not injected into the main transcript.
 
-### Slots
-
-A **slot** is an abstract subagent name that an invocation can use instead of a concrete agent name. Concrete agents declare which slot they fill with the `slot` field (for example, `coder-anthropic` and `coder-openai` can both declare `slot: "coder"`); all agents sharing a slot value are the candidates for it. The active agent per slot is a saved binding, edited from `/configure-agent-current` while an agent that fills the slot is selected: that agent's configuration menu includes a `slot <name> — active agent: …` entry that lists the slot's candidate agents plus "clear binding". Without a UI, `/configure-agent-current` lists the slot binding as text. The binding is global per slot, so it can be changed from any agent that fills the slot.
-
-Resolution order when a name is invoked: an exact agent name always wins; otherwise, if the name is a slot, the saved binding selects the concrete agent. A slot with no binding, or bound to an agent that is not currently available, fails with a message listing the slot's candidates. Only an agent that declares the slot can be bound to it. Delegation runs under the **concrete** agent's identity: its name is used for the subprocess's permission identity, its `permissions`/`maxConcurrent` rules, and per-agent concurrency limits; results display the concrete agent name. The `subagent` tool's available-agent listings include each slot and its binding, so the model can call slots by name.
-
-`/configure-agent-current` opens a menu that configures the currently selected agent. When the agent fills a slot, the menu offers its `slot <name> — active agent: …` binding entry; agents that fill no slot show a notice that there is nothing to configure. Without a UI, the same command lists the binding as text.
+### MCP servers
 
 An agent may declare MCP servers with an `mcp` map: each key is a server name and each value is an mcp.json-style config (`command`/`args`/`env`/`cwd` or `url`/`headers`) plus a required non-empty `permissions` array whose tool rules cover that server's tools (`mcp__<name>__*`). The servers are registered for the session of the agent that declares them (and for delegated child processes of that agent), and are unregistered when another agent is selected. The `permissions` entries are merged into the agent's effective rules.
 

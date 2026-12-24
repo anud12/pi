@@ -5,7 +5,6 @@ import { type ExtensionAPI, getAgentDir, getMarkdownTheme } from "@earendil-work
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
-import { loadSlotBindings, slotsFromAgents } from "./slots.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
 
 /** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
@@ -25,18 +24,9 @@ const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 
-/** The available agent names, plus declared slots and their current bindings. */
+/** The available agent names. */
 function describeAvailable(agents: AgentConfig[]): string {
-	const slots = slotsFromAgents(agents);
-	const bindings = loadSlotBindings();
-	for (const slot of Object.keys(bindings)) if (!slots.has(slot)) slots.set(slot, []);
-	const parts = agents.map((a) => `${a.name} (${a.source})`);
-	for (const [slot, candidates] of [...slots.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-		const bound = bindings[slot];
-		const candidatesList = candidates.map((c) => c.name).join(", ") || "none";
-		parts.push(`${slot} [slot → ${bound ?? `unbound; candidates: ${candidatesList}`}]`);
-	}
-	return parts.join(", ") || "none";
+	return agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
 }
 
 function autoExpand(): boolean {
@@ -135,7 +125,6 @@ export default function (pi: ExtensionAPI) {
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Built-in agents are embedded in the extension; project-local agents come from the project's .pi_local package (agentScope \"both\" or \"project\").",
-			"Slot names (agents declaring a slot) resolve to the concrete agent configured for that slot.",
 		].join(" "),
 		parameters: SubagentParams,
 
