@@ -26,10 +26,11 @@ export interface AgentDeclaration {
  permissions?: AgentPermission[];
  /**
   * MCP servers the agent registers for its session. Each entry is an
-  * mcp.json-style server config plus a non-empty `permissions` array whose
-  * tool rules cover that server's tools (mcp__<name>__*).
+  * mcp.json-style server config (command or url plus options). The tool rules
+  * that cover the server's tools (mcp__<name>__*) go in the agent's regular
+  * `permissions` list.
   */
- mcp?: Record<string, AgentMcpDeclaration>;
+ mcp?: Record<string, Record<string, unknown>>;
 }
 
 /**
@@ -54,10 +55,8 @@ export function toolsFromPermissions(rules: AgentPermission[]): string[] | null 
  return [...tools];
 }
 
-/** An MCP server declaration: server config plus the permissions it needs. */
-export interface AgentMcpDeclaration extends Record<string, unknown> {
- permissions: AgentPermission[];
-}
+/** An MCP server declaration: an mcp.json-style server config. */
+export type AgentMcpDeclaration = Record<string, unknown>;
 
 import { createJiti } from "jiti";
 import { parseAllDocuments } from "yaml";
@@ -81,9 +80,8 @@ export interface AgentDiscoveryResult {
 }
 
 /**
- * Validate an agent's mcp declarations: each entry needs a server config
- * (command or url) and a non-empty permissions array whose tool rules cover
- * that server's tools.
+ * Validate an agent's mcp declarations: each entry needs a server name and
+ * a server config (command or url).
  */
 export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
  if (decl.mcp === undefined) return null;
@@ -92,30 +90,13 @@ export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return `mcp server name ${JSON.stringify(name)} may contain only letters, digits, _ and -`;
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `mcp ${JSON.stringify(name)} must be an object`;
   if (typeof entry.command !== "string" && typeof entry.url !== "string") return `mcp ${JSON.stringify(name)} needs a command or url`;
-  const rules = entry.permissions;
-  if (!Array.isArray(rules) || rules.length === 0) return `mcp ${JSON.stringify(name)} must declare a non-empty permissions array`;
-  const prefix = `mcp__${name}__`;
-  let covers = false;
-  for (const [i, rule] of rules.entries()) {
-   if (typeof rule !== "object" || rule === null) return `mcp ${JSON.stringify(name)} permissions[${i}] is not an object`;
-   if (!["tool", "command", "subagent"].includes(rule.kind as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid kind`;
-   if (!["allow", "deny", "ask"].includes(rule.action as string)) return `mcp ${JSON.stringify(name)} permissions[${i}] has invalid action`;
-   if (typeof rule.path !== "string" || !(rule.path as string).trim()) return `mcp ${JSON.stringify(name)} permissions[${i}] must specify a non-empty path`;
-   if (rule.kind === "tool") {
-    if (typeof rule.tool !== "string" || !rule.tool.trim()) return `mcp ${JSON.stringify(name)} permissions[${i}] (kind tool) must specify the tool it covers`;
-    if (!rule.tool.startsWith(prefix)) return `mcp ${JSON.stringify(name)} permissions[${i}].tool must start with ${prefix}`;
-    covers = true;
-   }
-  }
-  if (!covers) return `mcp ${JSON.stringify(name)} permissions must include a tool rule covering its tools`;
  }
  return null;
 }
 
-/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
+/** Effective rules for an agent: its declared rules. */
 export function effectivePermissions(agent: AgentConfig): AgentPermission[] {
- const mcpRules = Object.values(agent.mcp ?? {}).flatMap((entry) => entry.permissions);
- return [...(agent.permissions ?? []), ...mcpRules];
+ return [...(agent.permissions ?? [])];
 }
 
 // Load trusted user-installed agent files once at extension startup. Jiti also

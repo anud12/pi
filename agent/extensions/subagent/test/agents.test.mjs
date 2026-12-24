@@ -48,6 +48,7 @@ test("blank permits all action kinds", async () => {
     { kind: "command", tool: "powershell", command: "**", action: "allow" },
     { kind: "command", tool: "user_bash", command: "**", action: "allow" },
     { kind: "subagent", action: "allow" },
+    { kind: "tool", tool: "mcp__example__*", path: "**", action: "allow" },
   ]);
 });
 

@@ -21,6 +21,7 @@ export function syncAgentMcpServers(pi: ExtensionAPI, agent: AgentConfig | undef
 		}
 	}
 	for (const [name, declaration] of Object.entries(desired)) {
+		// Older declarations may still carry a nested permissions array.
 		const { permissions: _permissions, ...config } = declaration;
 		try {
 			pi.registerMcpServer(name, config as never);

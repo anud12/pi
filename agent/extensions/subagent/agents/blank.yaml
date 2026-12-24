@@ -35,12 +35,12 @@ permissions:
   - { kind: command, tool: user_bash,  command: "**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, action: allow }
-  # MCP servers available to this agent (command or url + covering tool rules)
+  # MCP server tools are covered here, like any other tool:
+  - { kind: tool, tool: "mcp__example__*", path: "**", action: allow }
+  # MCP servers available to this agent (command or url)
 mcp:
   example:
     command: python
     args: [server.py]
-    permissions:
-      - { kind: tool, tool: "mcp__example__*", path: "**", action: allow }
 systemPrompt: |-
   General-purpose assistant
