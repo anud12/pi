@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
 
-/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
+/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
   return effectivePermissions(agent);
 }

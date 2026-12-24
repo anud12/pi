@@ -73,9 +73,7 @@ The default entry is `src/index.ts`. Set `pi.entry` in `package.json` to use ano
 | `model` | No | Model reference, such as `provider/model:low`; otherwise the parent model is inherited for delegation. |
 | `tools` | No | Array of enabled tool names. |
 | `permissions` | No | Agent-specific tool, command and subagent rules. No matching rule defaults to deny. |
-| `configOptions` | No | Array of user-editable options exposed by `/configure-agent-current`. Each has an `id`, `label`, `type` (`select` / `input` / `boolean`), optional `choices` (required for `select`), `placeholder` (`input`), and `defaultValue`. Saved values are readable via `loadAgentConfig(name)`. |
 | `slot` | No | The subagent slot this agent fills (word characters; must differ from the agent name). Invoking the slot name resolves to the agent currently bound to it; the binding is set from `/configure-agent-current`. See Slots. |
-| `getPermissions` | No | A function `(getConfig) => AgentPermission[]` that resolves effective rules from the agent's configuration. Embedded agents only: project-local permissions are serialized and cannot carry functions. |
 
 Invalid declarations, permissions, duplicate names or collisions with embedded agents reject the package's entire agent list. Permission rules are evaluated before global and working-directory policy rules; later matching policy rules can override them. Paths in rules are relative to the policy root. For details and limitations, see [PERMISSIONS.md](PERMISSIONS.md).
 

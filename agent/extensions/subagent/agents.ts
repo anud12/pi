@@ -17,27 +17,6 @@ export type AgentPermission =
    /** Per-parallel-call concurrency cap for a named delegated agent. */
    maxConcurrent?: number };
 
-/** Value types an agent config option can hold. */
-export type AgentConfigValue = string | boolean;
-
-/** A user-editable option an agent exposes in the `/configure-agent-current` menu. */
-export interface AgentConfigOption {
- /** Storage key under this agent's configuration. */
- id: string;
- /** Menu label. */
- label: string;
- type: "select" | "input" | "boolean";
- /** Allowed values; required for "select". */
- choices?: string[];
- /** Placeholder for the "input" dialog. */
- placeholder?: string;
- /** Effective value when nothing is saved. */
- defaultValue?: AgentConfigValue;
-}
-
-/** Reads one of the agent's saved configuration values (see configOptions). */
-export type AgentConfigReader = (id: string) => AgentConfigValue | undefined;
-
 /** Shared declaration for an embedded agent. */
 export interface AgentDeclaration {
  name: string;
@@ -45,14 +24,6 @@ export interface AgentDeclaration {
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
- /**
-  * Resolves the effective permission rules from the agent's current
-  * configuration. Must include the declaration's rules; the stored config
-  * values are read through the provided reader.
-  */
- getPermissions?: (getConfig: AgentConfigReader) => AgentPermission[];
- /** Options the user can edit from the configuration menu; each agent adds its own. */
- configOptions?: AgentConfigOption[];
  /**
   * The subagent slot this agent fills. Invocations may use the slot name
   * instead of the agent name; the active agent per slot is configured via
@@ -103,7 +74,6 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAliasResolver } from "./jiti-resolver.mjs";
 import * as localApi from "./local-api.ts";
-import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 import { SIDE_NAME } from "./side-nav.ts";
 
 export type AgentScope = "user" | "project" | "both";
@@ -117,25 +87,6 @@ export interface AgentDiscoveryResult {
  projectAgentsDir: string | null;
  /** Validation errors from a project-local package; agents from that package are skipped until fixed. */
  errors: string[];
-}
-
-/** Matches {{optionId}} placeholders in permission rule string fields. */
-const PERMISSION_PLACEHOLDER = /\{\{([\w.-]+)\}\}/g;
-const PLACEHOLDER_FIELDS = ["agent", "path", "command", "tool"] as const;
-
-/** Reject permission rules whose {{option}} placeholders name undeclared config options. */
-export function validatePermissionPlaceholders(decl: AgentDeclaration): string | null {
- const ids = new Set((decl.configOptions ?? []).map((option) => option.id));
- for (const [i, rule] of (decl.permissions ?? []).entries()) {
-  for (const key of PLACEHOLDER_FIELDS) {
-   const value = rule[key];
-   if (typeof value !== "string") continue;
-   for (const match of value.matchAll(PERMISSION_PLACEHOLDER)) {
-    if (!ids.has(match[1])) return `permissions[${i}].${key} references unknown config option {{${match[1]}}}`;
-   }
-  }
- }
- return null;
 }
 
 /**
@@ -170,46 +121,10 @@ export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
  return null;
 }
 
-/** Default config reader: saved values, falling back to each option's declared default. */
-function defaultConfigReader(agent: AgentConfig): AgentConfigReader {
- const values = loadAgentConfig(agent.name);
- const options = agent.configOptions ?? [];
- return (id: string) => {
-  const option = options.find((candidate) => candidate.id === id);
-  if (!option) return undefined;
-  return validateConfigValue(option, values[id]) ?? validateConfigValue(option, option.defaultValue);
- };
-}
-
-/**
- * Effective rules for an agent: config-resolved via getPermissions when it
- * declares one, otherwise with {{option}} placeholders in rule fields
- * substituted from the agent's configuration.
- */
-export function effectivePermissions(agent: AgentConfig, getConfig?: AgentConfigReader): AgentPermission[] {
- const resolve = getConfig ?? defaultConfigReader(agent);
+/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
+export function effectivePermissions(agent: AgentConfig): AgentPermission[] {
  const mcpRules = Object.values(agent.mcp ?? {}).flatMap((entry) => entry.permissions);
- if (agent.getPermissions) {
-  try {
-   return [...(agent.getPermissions(resolve) ?? []), ...mcpRules];
-  } catch {
-   return [...(agent.permissions ?? []), ...mcpRules];
-  }
- }
- const rules = [...(agent.permissions ?? []), ...mcpRules];
- return rules.map((rule) => {
-  const out: Record<string, unknown> = { ...rule };
-  for (const key of PLACEHOLDER_FIELDS) {
-   const value = out[key];
-   if (typeof value === "string" && value.includes("{{")) {
-    out[key] = value.replace(PERMISSION_PLACEHOLDER, (match, id: string) => {
-     const resolved = resolve(id);
-     return typeof resolved === "string" && resolved.trim() ? resolved.trim() : match;
-    });
-   }
-  }
-  return out as unknown as AgentPermission;
- });
+ return [...(agent.permissions ?? []), ...mcpRules];
 }
 
 // Load trusted user-installed agent files once at extension startup. Jiti also
@@ -248,8 +163,8 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
   if ("tools" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: tools has been removed; the tool set is derived from the permissions rules`);
   }
-  const placeholderError = validatePermissionPlaceholders(agent) ?? validateMcpDeclarations(agent);
-  if (placeholderError) throw new Error(`Invalid agent declaration in ${file}: ${placeholderError}`);
+  const mcpError = validateMcpDeclarations(agent);
+  if (mcpError) throw new Error(`Invalid agent declaration in ${file}: ${mcpError}`);
   if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
   embeddedNames.add(agent.name);
   embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
@@ -350,32 +265,12 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (typeof decl.name !== "string" || !/^\w[\w.-]*$/.test(decl.name)) return fail(`name must be a non-empty string of word characters (got ${JSON.stringify(decl.name)})`);
  if (typeof decl.description !== "string" || !decl.description.trim()) return fail("description must be a non-empty string");
  if (typeof decl.systemPrompt !== "string" || !decl.systemPrompt.trim()) return fail("systemPrompt must be a non-empty string");
- if (decl.getPermissions !== undefined && typeof decl.getPermissions !== "function") return fail("getPermissions must be a function");
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
  if ("tools" in decl) return fail("tools has been removed; the tool set is derived from the permissions rules");
  if (decl.sideAgent !== undefined && (typeof decl.sideAgent !== "string" || !SIDE_NAME.test(decl.sideAgent))) return fail("sideAgent must be a valid global profile name");
  if (decl.slot !== undefined) {
   if (typeof decl.slot !== "string" || !/^\w[\w.-]*$/.test(decl.slot)) return fail(`slot must be a non-empty string of word characters (got ${JSON.stringify(decl.slot)})`);
   if (decl.slot === decl.name) return fail("slot must differ from the agent name");
- }
- if (decl.configOptions !== undefined) {
-  if (!Array.isArray(decl.configOptions)) return fail("configOptions must be an array");
-  const ids = new Set<string>();
-  for (let i = 0; i < decl.configOptions.length; i++) {
-   const option = decl.configOptions[i] as Record<string, unknown>;
-   if (typeof option !== "object" || option === null || Array.isArray(option)) return fail(`configOptions[${i}] is not an object`);
-   if (typeof option.id !== "string" || !/^\w[\w.-]*$/.test(option.id)) return fail(`configOptions[${i}].id must be a non-empty string of word characters`);
-   if (ids.has(option.id)) return fail(`configOptions[${i}].id ${JSON.stringify(option.id)} is duplicated`);
-   ids.add(option.id);
-   if (typeof option.label !== "string" || !option.label.trim()) return fail(`configOptions[${i}].label must be a non-empty string`);
-   if (!["select", "input", "boolean"].includes(option.type as string)) return fail(`configOptions[${i}].type must be "select", "input", or "boolean"`);
-   if (Object.keys(option).some((key) => !(["id", "label", "type", "choices", "placeholder", "defaultValue"].includes(key)))) return fail(`configOptions[${i}] has an unknown field`);
-   if (option.choices !== undefined && (!Array.isArray(option.choices) || option.choices.length === 0 || option.choices.some((c) => typeof c !== "string" || !(c as string).trim()))) return fail(`configOptions[${i}].choices must be a non-empty array of non-empty strings`);
-   if (option.type === "select" && option.choices === undefined) return fail(`configOptions[${i}] of type "select" requires choices`);
-   if (option.placeholder !== undefined && typeof option.placeholder !== "string") return fail(`configOptions[${i}].placeholder must be a string`);
-   if (option.defaultValue !== undefined && (option.type === "boolean" ? typeof option.defaultValue !== "boolean" : typeof option.defaultValue !== "string")) return fail(`configOptions[${i}].defaultValue has the wrong type for ${JSON.stringify(option.type)}`);
-   if (option.type === "select" && typeof option.defaultValue === "string" && !option.choices!.includes(option.defaultValue)) return fail(`configOptions[${i}].defaultValue is not one of its choices`);
-  }
  }
  if (decl.permissions !== undefined) {
   if (!Array.isArray(decl.permissions)) return fail("permissions must be an array");
@@ -398,11 +293,11 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
     }
     if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) return fail(`permissions[${i}].${key} must be a non-empty string`);
    }
-   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent) || /^\{\{[\w.-]+\}\}$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent (or {{option}} placeholder) and a positive integer on an allow rule`);
+   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent and a positive integer on an allow rule`);
   }
  }
- const placeholderError = validatePermissionPlaceholders(decl as unknown as AgentDeclaration) ?? validateMcpDeclarations(decl as unknown as AgentDeclaration);
- if (placeholderError) return fail(placeholderError);
+ const mcpError = validateMcpDeclarations(decl as unknown as AgentDeclaration);
+ if (mcpError) return fail(mcpError);
  return decl as unknown as AgentDeclaration;
 }
 

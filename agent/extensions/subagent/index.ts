@@ -8,7 +8,7 @@ import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents
 import { loadSlotBindings, slotsFromAgents } from "./slots.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
 
-/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
+/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
 	return effectivePermissions(agent);
 }

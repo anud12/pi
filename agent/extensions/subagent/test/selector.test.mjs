@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { registerAgentSelector } from "../selector.ts";
 import { saveSlotBinding } from "../slots.ts";
-import { saveAgentConfig } from "../agent-config.ts";
 
 const tempAgentDir = mkdtempSync(path.join(tmpdir(), "selector-status-"));
 process.env.PI_CODING_AGENT_DIR = tempAgentDir;

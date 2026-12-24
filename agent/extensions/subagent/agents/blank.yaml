@@ -13,23 +13,6 @@ description: General-purpose blank agent
 # slot: worker         # optional; fill an abstract subagent slot (see slots.ts)
 # sideAgent: assistant # optional; feed this agent's session into a Side Agent profile
 
-# One configurable option, demonstrated end-to-end: the value is saved per
-# agent, edited via /configure-agent-current, and referenced as a
-# {{id}} placeholder below (systemPrompt and permission fields).
-# `input` options stay out of the footer; `select` options appear in the
-# "agent-slots" status when the agent is selected:
-configOptions:
-  - id: detail
-    label: Answer detail
-    type: input
-    placeholder: e.g. concise, standard, or detailed
-    defaultValue: standard
-#   - id: tone            # select example (choices are validated at discovery)
-#     label: Tone
-#     type: select
-#     choices: [terse, friendly, formal]
-#     defaultValue: friendly
-
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (capability tools such as
 #               codemode/browser take no path argument, so no path rule)
@@ -67,7 +50,7 @@ systemPrompt: |-
   You are blank, a capable general-purpose agent for coding, research and file work.
 
   ## Style
-  - Answer in {{detail}} detail.
+  - Answer in standard detail.
   - Prefer short, direct answers; expand when the task calls for it.
 
   ## Working style

@@ -1,7 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { discoverAgents, embeddedAgents, effectivePermissions, toolsFromPermissions, type AgentConfig, type AgentDiscoveryResult } from "./agents.ts";
-import { getConfigValue, loadAgentConfig, renderAgentSystemPrompt, saveAgentConfig, type AgentConfigValues } from "./agent-config.ts";
 import { loadSlotBindings, resolveAgentName, saveSlotBinding } from "./slots.ts";
 import { localTrustKey, type LocalAuthorizer } from "./local-trust.ts";
 import { parseModelSpec } from "./model-spec.ts";
@@ -78,13 +77,6 @@ export function registerAgentSelector(
 		for (const agent of knownAgents) if (agent.slot) slots.add(agent.slot);
 		const items = [...slots].sort((a, b) => a.localeCompare(b))
 			.map((slot) => `${slot}: ${bindings[slot] ?? "(unbound)"}`);
-		// Agent-declared select options include dispatcher executor settings, which
-		// are not subagent slots but should still be visible when selected.
-		for (const option of selected?.configOptions ?? []) {
-			if (option.type !== "select") continue;
-			const value = getConfigValue(selected!, option);
-			items.push(`${option.id}: ${value ?? "(unset)"}`);
-		}
 		ctx.ui.setStatus("agent-slots", items.length ? items.join(" · ") : undefined);
 	};
 
@@ -103,76 +95,34 @@ export function registerAgentSelector(
 			);
 			return;
 		}
-		const options = agent.configOptions ?? [];
-		// When this agent fills a slot, the menu also offers the slot's active-agent binding.
+		// When this agent fills a slot, the menu offers the slot's active-agent binding.
 		const slot = agent.slot;
-		const slotCandidates = slot ? discovery.agents.filter((candidate) => candidate.slot === slot) : [];
-		const slotEntry = () => (slot ? `slot ${slot} — active agent: ${loadSlotBindings()[slot] ?? "unbound"}` : undefined);
-		if (options.length === 0 && !slot) {
-			ctx.ui.notify(`${agent.name} declares no configuration options.`, "info");
+		if (!slot) {
+			ctx.ui.notify(`${agent.name} does not fill a slot; nothing to configure.`, "info");
 			return;
 		}
+		const slotCandidates = discovery.agents.filter((candidate) => candidate.slot === slot);
+		const slotEntry = () => `slot ${slot} — active agent: ${loadSlotBindings()[slot] ?? "unbound"}`;
 		if (!ctx.hasUI) {
-			const values = loadAgentConfig(agent.name);
-			const listed = [
-				...options.map((option) => `${option.id}=${values[option.id] ?? option.defaultValue ?? "(unset)"}`),
-				...(slot ? [`slot=${slot}:${loadSlotBindings()[slot] ?? "unbound"}`] : []),
-			].join(" ");
-			ctx.ui.notify(`${agent.name} configuration: ${listed}`, "info");
+			ctx.ui.notify(`${agent.name} configuration: ${slotEntry()}`, "info");
 			return;
 		}
-		let values: AgentConfigValues = {};
 		for (;;) {
-			values = loadAgentConfig(agent.name);
-			const entries = options.map((option) => {
-				const value = getConfigValue(agent, option);
-				const shown = value === undefined ? "(not set)" : String(value);
-				return `${option.label} — ${shown.length > 44 ? `${shown.slice(0, 44)}…` : shown}`;
-			});
-			const byEntry = new Map(entries.map((entry, index) => [entry, options[index]]));
 			// The slot entry is recomputed each pass so it shows the current binding.
-			const entry = slotEntry();
 			const choice = (
-				await ctx.ui.select(`Configure agent: ${agent.name} — Esc to cancel`, [...entries, ...(entry ? [entry] : []), "done"])
+				await ctx.ui.select(`Configure agent: ${agent.name} — Esc to cancel`, [slotEntry(), "done"])
 			) ?? "";
 			if (!choice || choice === "done") break;
-			if (entry && slot && choice === entry) {
-				const slotOptions = [...slotCandidates.map((candidate) => candidate.name), "clear binding"];
-				const picked = await ctx.ui.select(`Slot ${slot} — choose the agent that fills it`, slotOptions);
-				if (picked === undefined) continue;
-				const cleared = picked === "clear binding";
-				const persisted = cleared ? saveSlotBinding(slot) : saveSlotBinding(slot, picked);
-				ctx.ui.notify(
-					persisted ? `Slot ${slot} → ${cleared ? "unbound" : picked}.` : "Could not persist slot bindings.",
-					persisted ? "info" : "warning",
-				);
-				refreshSlotsStatus(ctx, discovery);
-				continue;
-			}
-			const option = byEntry.get(choice);
-			if (!option) continue;
-
-			if (option.type === "select") {
-				const picked = await ctx.ui.select(option.label, option.choices!);
-				if (picked === undefined) continue;
-				values[option.id] = picked;
-			} else if (option.type === "boolean") {
-				values[option.id] = await ctx.ui.confirm(option.label, "Enable?");
-			} else {
-				const current = getConfigValue(agent, option);
-				const input = await ctx.ui.input(option.label, current === undefined ? option.placeholder : String(current));
-				if (input === undefined) continue;
-				if (input.trim()) values[option.id] = input.trim();
-				else delete values[option.id];
-			}
-			const persisted = saveAgentConfig(agent.name, values);
-			refreshSlotsStatus(ctx, discovery);
+			const slotOptions = [...slotCandidates.map((candidate) => candidate.name), "clear binding"];
+			const picked = await ctx.ui.select(`Slot ${slot} — choose the agent that fills it`, slotOptions);
+			if (picked === undefined) continue;
+			const cleared = picked === "clear binding";
+			const persisted = cleared ? saveSlotBinding(slot) : saveSlotBinding(slot, picked);
 			ctx.ui.notify(
-				persisted
-					? `${agent.name} ${option.id} = ${values[option.id] ?? "(reset)"}`
-					: `Could not persist configuration for ${agent.name}.`,
+				persisted ? `Slot ${slot} → ${cleared ? "unbound" : picked}.` : "Could not persist slot bindings.",
 				persisted ? "info" : "warning",
 			);
+			refreshSlotsStatus(ctx, discovery);
 		}
 	};
 
@@ -235,7 +185,7 @@ export function registerAgentSelector(
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		if (selected) event.systemPromptOptions.sections.selected_agent = renderAgentSystemPrompt(selected);
+		if (selected) event.systemPromptOptions.sections.selected_agent = selected.systemPrompt;
 		else delete event.systemPromptOptions.sections.selected_agent;
 	});
 
@@ -244,7 +194,7 @@ export function registerAgentSelector(
 		handler: selectAgent,
 	});
 	pi.registerCommand("configure-agent-current", {
-		description: "Configure the currently selected agent (its declared options and, if it fills a slot, the slot's active agent)",
+		description: "Configure the currently selected agent (its slot binding, if it fills one)",
 		handler: configureAgent,
 	});
 	return () => selected;

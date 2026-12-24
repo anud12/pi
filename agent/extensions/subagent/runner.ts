@@ -7,7 +7,6 @@ import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-co
 import type { Message } from "@earendil-works/pi-ai";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, toolsFromPermissions } from "./agents.ts";
-import { loadAgentConfig, validateConfigValue } from "./agent-config.ts";
 import { resolveAgentName } from "./slots.ts";
 import { getFinalOutput, type SingleResult, type SubagentDetails } from "./results.ts";
 import { canonicalCwd, localTrustKey, LOCAL_TRUST_ENV } from "./local-trust.ts";
@@ -112,7 +111,7 @@ export async function resolveAgent(defaultCwd: string, scope: AgentScope, name: 
 	};
 }
 
-/** Effective rules for an agent: config-resolved via getPermissions or {{option}} placeholders. */
+/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
 	return effectivePermissions(agent);
 }
@@ -206,14 +205,7 @@ export async function runSingleAgent(
 	};
 
 	try {
-		// The delegated prompt reflects the agent's current configuration: any
-		// {{option}} placeholders are substituted from its saved values.
-		let prompt = agent.systemPrompt;
-		for (const option of agent.configOptions ?? []) {
-			const value = loadAgentConfig(agent.name)[option.id];
-			if (typeof value !== "string" || !value.trim()) continue;
-			prompt = prompt.split(`{{${option.id}}}`).join(value);
-		}
+		const prompt = agent.systemPrompt;
 		if (prompt.trim()) {
 			const tmp = await writePromptToTempFile(agent.name, prompt);
 			tmpPromptDir = tmp.dir;
