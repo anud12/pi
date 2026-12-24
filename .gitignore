@@ -9,6 +9,9 @@
 !/agent/settings.json
 !/agent/models.json
 !/agent/permissions.json
+!/agent/bin/
+/agent/bin/*
+!/agent/bin/pi-launcher.js
 !/agent/extensions/
 
 # Allow source and package metadata in extensions, not runtime data or dependencies.

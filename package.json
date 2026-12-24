@@ -2,6 +2,9 @@
   "name": "pi-config",
   "private": true,
   "description": "Personal Pi agent configuration: extensions, models, and launchers",
+  "scripts": {
+    "start": "node agent/bin/pi-launcher.js"
+  },
   "workspaces": [
     "agent/extensions/subagent",
     "agent/extensions/browser"
