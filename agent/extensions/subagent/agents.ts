@@ -13,6 +13,9 @@ export type AgentPermission =
     */
    api?: string[] }
  | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string; command?: string; path: string }
+ | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string;
+   /** mcp.json-style server config (command or url plus options). */
+   options: Record<string, unknown> }
  | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent?: string; path: string;
    /** Per-parallel-call concurrency cap for a named delegated agent. */
    maxConcurrent?: number };
@@ -24,13 +27,6 @@ export interface AgentDeclaration {
  model?: string;
  systemPrompt: string;
  permissions?: AgentPermission[];
- /**
-  * MCP servers the agent registers for its session. Each entry is an
-  * mcp.json-style server config (command or url plus options). The tool rules
-  * that cover the server's tools (mcp__<name>__*) go in the agent's regular
-  * `permissions` list.
-  */
- mcp?: Record<string, Record<string, unknown>>;
 }
 
 /**
@@ -48,15 +44,14 @@ export function toolsFromPermissions(rules: AgentPermission[]): string[] | null 
    if (rule.tool === undefined) return null;
    if (rule.tool.includes("*")) continue;
    tools.add(rule.tool);
+  } else if (rule.kind === "mcp") {
+   // MCP tools arrive through the server registration, not the static tool set.
   } else if (rule.kind === "subagent") {
    tools.add("subagent");
   }
  }
  return [...tools];
 }
-
-/** An MCP server declaration: an mcp.json-style server config. */
-export type AgentMcpDeclaration = Record<string, unknown>;
 
 import { createJiti } from "jiti";
 import { parseAllDocuments } from "yaml";
@@ -77,21 +72,6 @@ export interface AgentDiscoveryResult {
  projectAgentsDir: string | null;
  /** Validation errors from a project-local package; agents from that package are skipped until fixed. */
  errors: string[];
-}
-
-/**
- * Validate an agent's mcp declarations: each entry needs a server name and
- * a server config (command or url).
- */
-export function validateMcpDeclarations(decl: AgentDeclaration): string | null {
- if (decl.mcp === undefined) return null;
- if (typeof decl.mcp !== "object" || decl.mcp === null || Array.isArray(decl.mcp)) return "mcp must be an object keyed by server name";
- for (const [name, entry] of Object.entries(decl.mcp)) {
-  if (!/^[A-Za-z0-9_-]+$/.test(name)) return `mcp server name ${JSON.stringify(name)} may contain only letters, digits, _ and -`;
-  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `mcp ${JSON.stringify(name)} must be an object`;
-  if (typeof entry.command !== "string" && typeof entry.url !== "string") return `mcp ${JSON.stringify(name)} needs a command or url`;
- }
- return null;
 }
 
 /** Effective rules for an agent: its declared rules. */
@@ -135,8 +115,9 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
   if ("tools" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: tools has been removed; the tool set is derived from the permissions rules`);
   }
-  const mcpError = validateMcpDeclarations(agent);
-  if (mcpError) throw new Error(`Invalid agent declaration in ${file}: ${mcpError}`);
+  if ("mcp" in agent) {
+   throw new Error(`Invalid agent declaration in ${file}: mcp has been removed; declare { kind: mcp, name, options } permission rules instead`);
+  }
   if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
   embeddedNames.add(agent.name);
   embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
@@ -240,14 +221,26 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
  if (decl.model !== undefined && (typeof decl.model !== "string" || !decl.model.trim())) return fail("model must be a non-empty string");
  if ("tools" in decl) return fail("tools has been removed; the tool set is derived from the permissions rules");
  if (decl.sideAgent !== undefined) return fail("sideAgent has been removed; Side Agent functionality is gone");
+ if (decl.mcp !== undefined) return fail("mcp has been removed; declare { kind: mcp, name, options } permission rules instead");
  if (decl.slot !== undefined) return fail("slot has been removed; invoke agents by name");
  if (decl.permissions !== undefined) {
   if (!Array.isArray(decl.permissions)) return fail("permissions must be an array");
   for (let i = 0; i < decl.permissions.length; i++) {
    const rule = decl.permissions[i] as Record<string, unknown>;
    if (typeof rule !== "object" || rule === null || Array.isArray(rule)) return fail(`permissions[${i}] is not an object`);
-   if (!["tool", "command", "subagent"].includes(rule.kind as string)) return fail(`permissions[${i}] has invalid kind`);
+   if (!["tool", "command", "subagent", "mcp"].includes(rule.kind as string)) return fail(`permissions[${i}] has invalid kind`);
    if (!["allow", "deny", "ask"].includes(rule.action as string)) return fail(`permissions[${i}] has invalid action`);
+   if (rule.kind === "mcp") {
+    if (typeof rule.name !== "string" || !/^[A-Za-z0-9_-]+$/.test(rule.name)) return fail(`permissions[${i}].name must be a server name of letters, digits, _ and -`);
+    const options = rule.options;
+    if (typeof options !== "object" || options === null || Array.isArray(options)) return fail(`permissions[${i}].options must be an object`);
+    if (typeof (options as Record<string, unknown>).command !== "string" && typeof (options as Record<string, unknown>).url !== "string") return fail(`mcp ${rule.name} needs a command or url`);
+    if ("path" in rule && (typeof rule.path !== "string" || !(rule.path as string).trim())) return fail(`permissions[${i}].path must be a non-empty string`);
+    for (const key of Object.keys(rule)) {
+     if (!["kind", "action", "name", "options", "path"].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
+    }
+    continue;
+   }
    if (typeof rule.path !== "string" || !(rule.path as string).trim()) return fail(`permissions[${i}] must specify a non-empty path`);
    if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) return fail(`permissions[${i}] (kind tool) must specify the tool it covers`);
    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
@@ -265,8 +258,6 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent and a positive integer on an allow rule`);
   }
  }
- const mcpError = validateMcpDeclarations(decl as unknown as AgentDeclaration);
- if (mcpError) return fail(mcpError);
  return decl as unknown as AgentDeclaration;
 }
 

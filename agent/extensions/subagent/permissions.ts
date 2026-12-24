@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
 
-/** Effective rules for an agent: its declared rules plus its MCP servers' rules. */
+/** Effective rules for an agent: its declared rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
   return effectivePermissions(agent);
 }
@@ -10,7 +10,7 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 // Loose mirror of AgentPermission for pattern matching; agent definitions
 // enforce the required selectors (path on every rule, tool on tool rules)
 // at validation time.
-type Rule = { kind: string; action: string; tool?: string; path?: string; command?: string; agent?: string; api?: string[]; maxConcurrent?: number };
+type Rule = { kind: string; action: string; tool?: string; path?: string; command?: string; agent?: string; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
 interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
@@ -38,7 +38,13 @@ function matchesDirectorySelf(value: string, pattern: string): boolean {
   return suffix !== null && value === pattern.slice(0, suffix.index);
 }
 function matchesRule(rule: Rule, request: Request, root: string): boolean {
-  if (rule.kind !== request.kind) return false;
+  if (rule.kind !== request.kind) {
+    // An mcp rule covers the tool calls of its server (mcp__<name>__*).
+    if (rule.kind === "mcp" && request.kind === "tool"
+      && typeof rule.name === "string" && typeof request.tool === "string"
+      && request.tool.startsWith(`mcp__${rule.name}__`)) { /* fall through to the path check */ }
+    else return false;
+  }
   for (const key of ["tool", "command", "agent"] as const) {
     if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
   }
@@ -61,7 +67,14 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
   for (const value of rules) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid agent permission");
     const rule = value as Record<string, unknown>;
-    if (!["tool", "command", "subagent"].includes(rule.kind as string) || !["allow", "deny", "ask"].includes(rule.action as string)) throw new Error("Invalid agent permission");
+    if (!["tool", "command", "subagent", "mcp"].includes(rule.kind as string) || !["allow", "deny", "ask"].includes(rule.action as string)) throw new Error("Invalid agent permission");
+    if (rule.kind === "mcp") {
+      if (typeof rule.name !== "string" || !/^[A-Za-z0-9_-]+$/.test(rule.name)) throw new Error("Invalid agent permission");
+      if (typeof rule.options !== "object" || rule.options === null || Array.isArray(rule.options)) throw new Error("Invalid agent permission");
+      if ("path" in rule && (typeof rule.path !== "string" || !(rule.path as string).trim())) throw new Error("Invalid agent permission");
+      if (Object.keys(rule).some((key) => !["kind", "action", "name", "options", "path"].includes(key))) throw new Error("Invalid agent permission selector");
+      continue;
+    }
     if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
     if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) throw new Error("Invalid agent permission");
     const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
@@ -122,13 +135,19 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
         : [{ kind: "tool", tool: event.toolName, path: resolved }];
     }
     for (const request of requests) if (!await permitted(request, root, ctx)) {
-      const example: Record<string, unknown> = { kind: request.kind };
-      if (request.kind === "subagent") example.agent = request.agent ?? "";
-      else if (request.tool) example.tool = request.tool;
-      if (request.api !== undefined) example.api = [request.api];
-      if (request.kind === "command") example.command = request.command ?? "";
-      else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
-      example.action = "allow";
+      // An mcp tool call is suggested as the server's permission rule.
+      const mcpName = request.kind === "tool" && request.tool ? /^mcp__([A-Za-z0-9_-]+)__/.exec(request.tool)?.[1] : undefined;
+      const example: Record<string, unknown> = mcpName !== undefined
+        ? { kind: "mcp", name: mcpName, action: "allow" }
+        : { kind: request.kind };
+      if (mcpName === undefined) {
+        if (request.kind === "subagent") example.agent = request.agent ?? "";
+        else if (request.tool) example.tool = request.tool;
+        if (request.api !== undefined) example.api = [request.api];
+        if (request.kind === "command") example.command = request.command ?? "";
+        else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
+        example.action = "allow";
+      }
       const warning = request.kind === "command"
         ? " Command rules match the entire raw command; wildcards can include shell operators."
         : "";

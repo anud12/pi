@@ -36,7 +36,7 @@ For an individual subagent, append `:fast` to its OpenAI model declaration to re
 
 ### MCP servers
 
-An agent may declare MCP servers with an `mcp` map: each key is a server name and each value is an mcp.json-style config (`command`/`args`/`env`/`cwd` or `url`/`headers`). The servers are registered for the session of the agent that declares them (and for delegated child processes of that agent), and are unregistered when another agent is selected. The agent's regular `permissions` list covers the server's tools with `mcp__<name>__*` tool rules, like any other tool.
+An agent declares MCP servers as permission rules: `- { kind: mcp, name: <server>, action: allow, options: { ... } }`, where `options` is an mcp.json-style config (`command`/`args`/`env`/`cwd` or `url`/`headers`). The rule registers the server for the session of the agent that declares it (and for delegated child processes of that agent), unregisters it when another agent is selected, and covers the server's `mcp__<name>__*` tools with its action.
 
 The effective permission rules drive tool/command/subagent permission checks, the per-agent concurrency limits, and the rules serialized into delegated subprocesses.
 
