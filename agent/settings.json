@@ -1,9 +1,9 @@
 {
   "defaultProvider": "local-llama",
   "defaultModel": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
-  "defaultThinkingLevel": "off",
+  "defaultThinkingLevel": "high",
   "enabledModels": [
-    "local-llama-thinking/**",
+    "local/**",
     "openai/gpt-6.2-sol",
     "openai/gpt-6.1-terra",
     "openai/gpt-6-luna"
