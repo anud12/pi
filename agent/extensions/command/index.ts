@@ -13,12 +13,15 @@
 
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
+import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const MAX_STEPS = 4;
 const MAX_ARGS = 8;
 const MAX_OUTPUT = 32_768;
+const MAX_RESULT_LINES = 12;
+const DETAIL_OUTPUT = 8192;
 
 const truncate = (s: string, max = MAX_OUTPUT): string =>
 	s.length > max ? `${s.slice(0, max)}\n... [truncated ${s.length - max} chars]` : s;
@@ -193,19 +196,70 @@ export default function (pi: ExtensionAPI) {
 
 			const parts: string[] = [`$ ${render(steps)}`, `(cwd: ${dir})`, ""];
 			const stdout = results.map((r) => r.stdout).filter(Boolean).join("");
-			parts.push(stdout.trim() ? truncate(stdout) : "(no stdout)");
-			const errs = results
+			const stderr = results
 				.map((r) => [r.error && `spawn error: ${r.error}`, r.stderr].filter(Boolean).join("\n"))
-				.filter(Boolean);
+				.filter(Boolean)
+				.join("\n");
+			parts.push(stdout.trim() ? truncate(stdout) : "(no stdout)");
+			const errs = stderr.split("\n").filter(Boolean);
 			if (errs.length > 0) parts.push("", truncate(errs.join("\n")));
 			parts.push("", `[exit code: ${code ?? "n/a"}${killed ? ", killed (timeout/abort)" : ""}]`);
 
 			const failed = killed || results.some((r) => r.error) || (code !== null && code !== 0);
 			return {
 				content: [{ type: "text", text: parts.join("\n") }],
-				details: { steps, cwd: dir, code, killed },
+				details: {
+					steps,
+					cwd: dir,
+					code,
+					killed,
+					stdout: stdout.slice(0, DETAIL_OUTPUT),
+					stderr: stderr.slice(0, DETAIL_OUTPUT),
+				},
 				isError: failed || undefined,
 			};
+		},
+
+		// Compact transcript rendering: one-line call, short result box — the
+		// default renderer would dump raw args JSON and the full multi-line
+		// result right above the prompt.
+		renderCall(args, theme) {
+			const a = (args ?? {}) as { command?: string; args?: string[]; steps?: Array<{ command?: string; args?: string[] }>; cwd?: string };
+			const steps = Array.isArray(a.steps) && a.steps.length > 0
+				? a.steps
+				: [{ command: a.command ?? "", args: Array.isArray(a.args) ? a.args : [] }];
+			const rendered = steps
+				.map((s) => [s.command ?? "", ...(s.args ?? [])].filter((x) => x !== "").join(" "))
+				.join("  |  ");
+			const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : "";
+			return new Text(`${theme.fg("toolTitle", `$ ${rendered}`)}${cwd ? theme.fg("dim", `  (${cwd})`) : ""}`, 0, 0);
+		},
+
+		renderResult(result, _options, theme) {
+			const d = ((result as { details?: Record<string, unknown> }).details ?? {}) as {
+				code?: number | null;
+				killed?: boolean;
+				stdout?: string;
+				stderr?: string;
+			};
+			const lines: string[] = [];
+			const ok = !d.killed && d.code === 0;
+			lines.push(
+				ok
+					? theme.fg("success", `[exit ${d.code ?? 0}]`)
+					: theme.fg("error", `[exit ${d.code ?? "n/a"}${d.killed ? ", killed" : ""}]`),
+			);
+			const out = (d.stdout ?? "").split("\n").filter((l) => l !== "");
+			if (out.length > 0) {
+				lines.push(...out.slice(0, MAX_RESULT_LINES).map((l) => theme.fg("toolOutput", l)));
+				if (out.length > MAX_RESULT_LINES) lines.push(theme.fg("dim", `… +${out.length - MAX_RESULT_LINES} more lines`));
+			}
+			const err = (d.stderr ?? "").split("\n").filter((l) => l !== "");
+			if (err.length > 0) {
+				lines.push(...err.slice(0, MAX_RESULT_LINES).map((l) => theme.fg("warning", l)));
+				if (err.length > MAX_RESULT_LINES) lines.push(theme.fg("dim", `… +${err.length - MAX_RESULT_LINES} more lines`));
+			}
+			return new Text(lines.join("\n"), 0, 0);
 		},
 	});
 }
