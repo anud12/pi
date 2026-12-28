@@ -169,13 +169,17 @@ export function loadEmbeddedAgents(dir: string): AgentConfig[] {
    throw new Error(`Invalid agent declaration in ${file}: mcp has been removed; declare { kind: mcp, name, options } permission rules instead`);
   }
   if (agent.permissions !== undefined) {
-   if (!Array.isArray(agent.permissions)) throw new Error(`Invalid permissions in ${file}: must be an array`);
+   if (!Array.isArray(agent.permissions)) throw new Error(`Invalid permissions in agent "${name}" (${file}): must be an array`);
    for (let i = 0; i < agent.permissions.length; i++) {
     const rule = agent.permissions[i] as Record<string, unknown> | null;
-    if (!rule || typeof rule !== "object") throw new Error(`Invalid permissions[${i}] in ${file}: must be an object`);
+    if (!rule || typeof rule !== "object") throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): must be an object, got ${JSON.stringify(rule)}`);
     if (rule.kind === "command") {
-     if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error(`Invalid permissions[${i}] in ${file}: kind command must specify a non-empty path`);
-     if (typeof rule.command !== "string" || !(rule.command as string).trim()) throw new Error(`Invalid permissions[${i}] in ${file}: kind command must specify the command it covers`);
+     if (typeof rule.path !== "string" || !(rule.path as string).trim()) {
+      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing a non-empty path — got ${JSON.stringify(rule)}. Every command rule must declare where it may run, e.g. path: "./**" (the policy root and below) or path: "/**" (anywhere).`);
+     }
+     if (typeof rule.command !== "string" || !(rule.command as string).trim()) {
+      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing the command it covers — got ${JSON.stringify(rule)}. Name the program explicitly, e.g. command: "git *" (a pure wildcard like "**" matches nothing — the command tool denies by default).`);
+     }
     }
    }
   }
