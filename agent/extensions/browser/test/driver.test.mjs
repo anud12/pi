@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { test, after } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+// Isolate this test file's browser profile so parallel test files never
+// fight over the same user-data dir.
+process.env.PI_BROWSER_PROFILE = mkdtempSync(path.join(tmpdir(), "pi-browser-driver-test-"));
 import { BrowserDriver, noisePath, gaussian } from "../driver.ts";
 
 test("noisePath wanders but stays bounded and finite", () => {

@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+// Isolate this test file's browser profile so parallel test files never
+// fight over the same user-data dir.
+process.env.PI_BROWSER_PROFILE = mkdtempSync(path.join(tmpdir(), "pi-browser-tool-test-"));
 import extension from "../index.ts";
 
 function harness() {
@@ -26,7 +32,7 @@ test("the browser tool runs an ordered array of required capabilities", async (t
 	// actions is a required array of the capability literals.
 	const actions = tool.parameters.properties.actions;
 	assert.equal(actions.type, "array");
-	assert.deepEqual(actions.items.anyOf.map((entry) => entry.const).sort(), ["click", "navigate", "view"]);
+	assert.deepEqual(actions.items.anyOf.map((entry) => entry.const).sort(), ["click", "navigate", "screenshot", "type", "view"]);
 	assert.equal(typeof hooks.session_shutdown, "function");
 
 	const server = createServer((req, res) => {

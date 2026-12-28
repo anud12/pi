@@ -37,6 +37,7 @@
 !/agent/extensions/subagent/settings.json
 !/agent/extensions/**/
 /agent/extensions/**/node_modules/
+/agent/extensions/**/user-data/
 /agent/extensions/**/.env*
 /agent/extensions/**/auth.json
 /agent/extensions/**/credentials*

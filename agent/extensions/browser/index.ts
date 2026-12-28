@@ -1,5 +1,5 @@
 /**
- * Stateful headless browser tool for Pi.
+ * Stateful browser tool for Pi.
  *
  * A single `browser` tool with an array of capabilities:
  * - navigate: open a URL in the session's persistent browser
@@ -9,6 +9,9 @@
  *
  * The browser lives for the whole session (cookies, page, and pointer
  * position persist across calls) and closes after 5 idle minutes.
+ * It runs on a persistent user-data profile, so cookies, cache, and
+ * history survive across Pi sessions. Set PI_BROWSER_HEADED=1 to open
+ * a visible window (e.g. to solve captchas manually).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -32,7 +35,7 @@ async function describe(page: Page, locator: ReturnType<Page["locator"]>): Promi
 	}
 }
 
-type Capability = "navigate" | "view" | "click";
+type Capability = "navigate" | "view" | "click" | "type" | "screenshot";
 
 type BrowserParameters = {
 	actions: Capability[];
@@ -42,22 +45,31 @@ type BrowserParameters = {
 	text?: string;
 	x?: number;
 	y?: number;
+	headed?: boolean;
+	submit?: boolean;
+	timeout?: number;
 };
 
 async function navigate(params: BrowserParameters) {
 	if (!params.url) return error("navigate requires a url");
+	const timeout = params.timeout && params.timeout > 0 ? Math.floor(params.timeout) : 30_000;
 	return driver.run(async (page) => {
 		try {
-			await page.goto(params.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+			await page.goto(params.url, { waitUntil: "domcontentloaded", timeout });
 		} catch (err) {
-			return error(`navigate: ${err instanceof Error ? err.message : String(err)}`);
+			// On timeout the navigation may still commit; report where we are.
+			const title = await page.title().catch(() => "");
+			return {
+				content: text(`navigate: ${err instanceof Error ? err.message : String(err)}\nCurrent URL: ${page.url()}\nTitle: ${title || "(none)"}`),
+				details: { action: "navigate", url: page.url(), title, timedOut: true },
+			};
 		}
 		const title = await page.title().catch(() => "");
 		return {
 			content: text(`Navigated to ${page.url()}\nTitle: ${title || "(none)"}`),
 			details: { action: "navigate", url: page.url(), title },
 		};
-	});
+	}, params.headed);
 }
 
 async function view(params: BrowserParameters) {
@@ -71,7 +83,7 @@ async function view(params: BrowserParameters) {
 			content: text(`URL: ${page.url()}\nTitle: ${title || "(none)"}\n\n${body}`),
 			details: { action: "view", url: page.url(), title, truncated },
 		};
-	});
+	}, params.headed);
 }
 
 async function click(params: BrowserParameters) {
@@ -115,47 +127,103 @@ async function click(params: BrowserParameters) {
 			content: text(`Clicked ${description} at (${Math.round(target.x)}, ${Math.round(target.y)}) after a ${path.length}-step pointer move.\nURL: ${page.url()}\nTitle: ${title || "(none)"}`),
 			details: { action: "click", url: page.url(), title, target, steps: path.length },
 		};
-	});
+	}, params.headed);
+}
+
+async function typeText(params: BrowserParameters) {
+	if (params.text === undefined) return error("type requires text");
+	return driver.run(async (page) => {
+		const locator = params.selector
+			? page.locator(params.selector).first()
+			: page.locator("input:focus, textarea:focus").first();
+		let description = "the focused field";
+		try {
+			await locator.scrollIntoViewIfNeeded({ timeout: 3_000 });
+			description = await describe(page, locator);
+		} catch {
+			// keep the generic description
+		}
+		try {
+			await locator.fill(params.text, { timeout: 5_000 });
+		} catch (err) {
+			return error(`type: could not fill field${params.selector ? ` for selector "${params.selector}"` : ""}: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		const beforeUrl = page.url();
+		if (params.submit) await locator.press("Enter");
+		// Wait briefly for a resulting navigation; report whatever the
+		// page shows if none starts.
+		await Promise.race([
+			page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 4_000 }).catch(() => undefined),
+			new Promise((resolve) => setTimeout(resolve, 1_200)),
+		]);
+		const title = await page.title().catch(() => "");
+		return {
+			content: text(`Typed ${JSON.stringify(params.text)} into ${description}${params.submit ? " and pressed Enter" : ""}.\nURL: ${page.url()}\nTitle: ${title || "(none)"}`),
+			details: { action: "type", url: page.url(), title, submit: Boolean(params.submit) },
+		};
+	}, params.headed);
 }
 
 const runStep = (capability: Capability, params: BrowserParameters) =>
 	capability === "navigate" ? navigate(params)
 		: capability === "view" ? view(params)
-			: click(params);
+			: capability === "type" ? typeText(params)
+				: capability === "screenshot" ? screenshot(params)
+					: click(params);
+
+/** Capture the current viewport as a PNG image block. */
+async function screenshot(params: BrowserParameters) {
+	return driver.run(async (page) => {
+		const title = await page.title().catch(() => "");
+		const url = page.url();
+		const buffer = await page.screenshot({ type: "png" });
+		return {
+			content: [
+				{ type: "image" as const, data: buffer.toString("base64"), mimeType: "image/png" },
+				...text(`Screenshot of ${url}\nTitle: ${title || "(none)"}`),
+			],
+			details: { action: "screenshot", url, title },
+		};
+	}, params.headed);
+}
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "browser",
 		label: "Browser",
 		description:
-			"Stateful headless browser. Run an ordered array of capabilities in one call: navigate (open a URL and report title/final URL), view (return the current page HTML), click (click by CSS selector, visible text, or viewport coordinates; the imaginary pointer moves with human-like motion first). Parameters apply to the matching steps. Page state, cookies, and pointer position persist across calls.",
+			"Stateful browser. Run an ordered array of capabilities in one call: navigate (open a URL and report title/final URL; optional timeout in ms, default 30000 — on timeout the current URL is reported instead of failing), view (return the current page HTML), click (click by CSS selector, visible text, or viewport coordinates; the imaginary pointer moves with human-like motion first), type (fill a field, optionally submitting with Enter via submit: true), screenshot (capture the current viewport as a PNG image — use this to visually analyze pages). Parameters apply to the matching steps. Page state, cookies, and pointer position persist across calls, and the browser profile (cookies/cache/history) persists across Pi sessions. Pass headed: true to open a visible window (e.g. to solve captchas manually); it relaunches the browser when the mode changes. Throttle between successive navigations (enforced by the agent, not the tool).",
 		parameters: Type.Object({
 			actions: Type.Array(
-				Type.Union([Type.Literal("navigate"), Type.Literal("view"), Type.Literal("click")]),
+				Type.Union([Type.Literal("navigate"), Type.Literal("view"), Type.Literal("click"), Type.Literal("type"), Type.Literal("screenshot")]),
 				{ description: "Capabilities to run in order, e.g. [\"navigate\", \"view\", \"click\"]" },
 			),
 			url: Type.Optional(Type.String({ description: "navigate: URL to open, including scheme (https://...)" })),
 			maxLength: Type.Optional(Type.Number({ description: "view: maximum characters of HTML to return (default 40000)" })),
 			selector: Type.Optional(Type.String({ description: "click: CSS selector of the element to click" })),
-			text: Type.Optional(Type.String({ description: "click: visible text of the element to click (used when no selector is given)" })),
+			text: Type.Optional(Type.String({ description: "click: visible text of the element to click (used when no selector is given); type: the text to enter into the field" })),
 			x: Type.Optional(Type.Number({ description: "click: viewport x coordinate (used when no selector or text is given)" })),
 			y: Type.Optional(Type.Number({ description: "click: viewport y coordinate" })),
+			headed: Type.Optional(Type.Boolean({ description: "launch/keep the browser in a visible window (true) or headless (false); relaunches the browser when the mode changes. Defaults to the PI_BROWSER_HEADED environment variable." })),
+			submit: Type.Optional(Type.Boolean({ description: "type: press Enter after filling the field (e.g. to submit a search form)" })),
+			timeout: Type.Optional(Type.Number({ description: "navigate: timeout in milliseconds (default 30000). On timeout the current URL is reported instead of failing." })),
 		}),
 		async execute(_toolCallId, params: BrowserParameters) {
 			const actions = params.actions;
-			if (!Array.isArray(actions) || actions.length === 0) return error("actions is required and must be a non-empty array of navigate, view, or click");
+			if (!Array.isArray(actions) || actions.length === 0) return error("actions is required and must be a non-empty array of navigate, view, click, type, or screenshot");
 			const steps: unknown[] = [];
-			const blocks: string[] = [];
+			const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [];
 			for (const [index, capability] of actions.entries()) {
-				if (!["navigate", "view", "click"].includes(capability))
-					return { content: text(`browser error: unknown capability "${String(capability)}" at actions[${index}] (expected navigate, view, or click)`), details: { error: true, steps } };
+				if (!["navigate", "view", "click", "type", "screenshot"].includes(capability))
+					return { content: text(`browser error: unknown capability "${String(capability)}" at actions[${index}] (expected navigate, view, click, type, or screenshot)`), details: { error: true, steps } };
 				const step = await runStep(capability, params);
 				steps.push(step.details);
-				const label = `[${index + 1}/${actions.length} ${capability}]`;
-				blocks.push(label, ...step.content.map((block) => (block as { text: string }).text));
+				content.push({ type: "text", text: `[${index + 1}/${actions.length} ${capability}]` });
+				for (const block of step.content as Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>)
+					content.push(block);
 				if (step.details && (step.details as { error?: boolean }).error) break;
 			}
-			return { content: text(blocks.join("\n")), details: { steps } };
+			return { content, details: { steps } };
 		},
 	});
 
