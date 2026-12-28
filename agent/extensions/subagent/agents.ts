@@ -168,6 +168,16 @@ export function loadEmbeddedAgents(dir: string): AgentConfig[] {
   if ("mcp" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: mcp has been removed; declare { kind: mcp, name, options } permission rules instead`);
   }
+  if (agent.permissions !== undefined) {
+   if (!Array.isArray(agent.permissions)) throw new Error(`Invalid permissions in ${file}: must be an array`);
+   for (let i = 0; i < agent.permissions.length; i++) {
+    const rule = agent.permissions[i] as Record<string, unknown> | null;
+    if (!rule || typeof rule !== "object") throw new Error(`Invalid permissions[${i}] in ${file}: must be an object`);
+    if (rule.kind === "command" && (typeof rule.path !== "string" || !(rule.path as string).trim())) {
+     throw new Error(`Invalid permissions[${i}] in ${file}: kind command must specify a non-empty path`);
+    }
+   }
+  }
   if (names.has(name)) throw new Error(`Duplicate agent name ${JSON.stringify(name)} in ${file}`);
   names.add(name);
   agents.push({ ...agent, name, source: "user", filePath: `built-in:${name}` });

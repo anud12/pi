@@ -14,7 +14,9 @@ model: local/192.168.1.10  # "provider/id" from agent/models.json
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (capability tools such as
 #               codemode/browser take no path argument, so no path rule)
-#   command  -> a bash command glob (bash / powershell / user_bash)
+#   command  -> a command glob, path REQUIRED (the shell-free "command" tool
+#              per pipeline step with tool: command; also bash / powershell /
+#              user_bash if ever re-enabled)
 #   subagent -> delegation; may add `path` to scope and `maxConcurrent` to limit
 # Actions: allow | ask | deny. Later rules refine earlier ones.
 permissions:
@@ -29,10 +31,10 @@ permissions:
   # capability tools (no path argument; path rules cannot match them)
   - { kind: tool, tool: codemode, action: allow }
   - { kind: tool, tool: browser,  action: allow }
-  # shells
-  - { kind: command, tool: bash,       command: "**", action: allow }
-  - { kind: command, tool: powershell, command: "**", action: allow }
-  - { kind: command, tool: user_bash,  command: "**", action: allow }
+  # command execution (the command tool is primary; path is required)
+  - { kind: command, tool: command,   command: "**", path: "/**", action: allow }
+  - { kind: command, tool: powershell, command: "**", path: "/**", action: allow }
+  - { kind: command, tool: user_bash,  command: "**", path: "/**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, agent: "*", action: allow }
   # MCP servers are permission rules too: `name` is the server name and
@@ -41,3 +43,8 @@ permissions:
   - { kind: mcp, name: example, action: allow, options: { command: python, args: [server.py] } }
 systemPrompt: |-
   General-purpose assistant
+  # Command execution
+
+  bash and powershell are disabled. Run programs with the `command` tool —
+  no shell. Single: {command, args, cwd}. Pipeline: {steps: [{command, args}], cwd}.
+  cwd is required; only permission-listed commands run.

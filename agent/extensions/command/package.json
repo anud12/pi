@@ -1,0 +1,13 @@
+{
+  "name": "pi-command",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shell-free command execution (Dockerfile CMD exec form), gated by the subagent permissions engine",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "dependencies": {
+    "typebox": "^1.4.10"
+  }
+}

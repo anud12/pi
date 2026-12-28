@@ -64,6 +64,8 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
       && request.tool.startsWith(`mcp__${rule.name}__`)) { /* fall through to the path check */ }
     else return false;
   }
+  // A command rule must declare its path: without one it would match any cwd.
+  if (rule.kind === "command" && (rule.path === undefined || !String(rule.path).trim())) return false;
   for (const key of ["tool", "command", "agent"] as const) {
     if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
   }
@@ -167,6 +169,23 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       if (!requests.length) return { block: true, reason: "Permission denied: empty subagent request" };
     } else if (event.toolName === "bash" || event.toolName === "powershell") {
       requests = [{ kind: "command", tool: event.toolName, command: typeof input.command === "string" ? input.command : "", path: path.resolve(ctx.cwd) }];
+    } else if (event.toolName === "command") {
+      // The shell-free "command" tool: every pipeline step is checked as its
+      // own command rule (tool: "command"). Accepts both the flat
+      // {command, args, cwd} shape and the {steps: [...], cwd} pipeline shape.
+      const rawSteps = Array.isArray(input.steps)
+        ? input.steps
+        : typeof input.command === "string"
+          ? [{ command: input.command, args: input.args }]
+          : [];
+      const cwd = typeof input.cwd === "string" ? input.cwd : ".";
+      requests = rawSteps.map((item) => {
+        const step = item && typeof item === "object" ? item as Record<string, unknown> : {};
+        const args = Array.isArray(step.args) ? step.args.filter((entry): entry is string => typeof entry === "string") : [];
+        const command = [typeof step.command === "string" ? step.command : "", ...args].filter((part) => part !== "").join(" ");
+        return { kind: "command" as const, tool: "command", command, path: path.resolve(ctx.cwd, cwd) };
+      });
+      if (!requests.length) return { block: true, reason: "Permission denied (command): empty command request" };
     } else {
       const value = input.path ?? input.file_path;
       // A call without a path argument is scoped by the working directory.
