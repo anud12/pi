@@ -49,7 +49,7 @@ test("selected project rules are used directly and paths use the proper roots", 
   const f = await fixture(t);
   process.env.PI_PERMISSIONS_ROOT = f.root;
   process.env.PI_PERMISSION_AGENT = "blank";
-  f.select(project([{ kind: "tool", tool: "read", path: "nested/**", action: "allow" }]));
+  f.select(project([{ kind: "tool", tool: "read", path: "./nested/**", action: "allow" }]));
   allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("read", { path: "../other.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("write", { path: "file.txt" }), f.ctx));
@@ -82,7 +82,7 @@ test("child project permissions are validated, default deny, and never load repo
   await writeFile(path.join(f.root, ".pi_local", "index.js"), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed')`);
   const event = tool("read", { path: "file.txt" });
   denied(await f.hooks.tool_call(event, f.ctx));
-  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "read", path: "nested/**", action: "allow" }]);
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "read", path: "./nested/**", action: "allow" }]);
   allowed(await f.hooks.tool_call(event, f.ctx));
   const invalid = ["{", "null", "{}", JSON.stringify([null]), JSON.stringify([{ kind: "tool", action: "allow", command: "x" }]), JSON.stringify([{ kind: "tool", action: "allow", tool: " " }]), JSON.stringify([{ kind: "tool", action: "allow", principal: "*" }]), JSON.stringify([{ kind: "command", action: "grant" }]), JSON.stringify([{ kind: "subagent", action: "allow", agent: "*", maxConcurrent: 1 }]), JSON.stringify([{ kind: "tool", tool: "read", action: "allow" }]), JSON.stringify([{ kind: "tool", action: "allow" }, { kind: "bad", action: "allow" }])];
   for (const value of invalid) {
@@ -170,4 +170,33 @@ test("directory content patterns also match the directory itself", async (t) => 
   // Outside the directory is still denied.
   denied(await f.hooks.tool_call(tool("subagent", { agent: "blank", cwd: "../../elsewhere" }), f.ctx));
   denied(await f.hooks.tool_call(tool("write", { path: "../../outside.txt" }), f.ctx));
+});
+
+test("/-anchored patterns match from the filesystem root; others stay relative", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  process.env.PI_PERMISSION_AGENT = "blank";
+  f.select(project([
+    { kind: "tool", tool: "read", path: "/**", action: "allow" },
+    { kind: "tool", tool: "write", path: "./**", action: "allow" },
+  ]));
+  // "/**" covers the working directory, its parents, and siblings.
+  allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("read", { path: "../sibling.txt" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("read", { path: path.join(f.dir, "root", "nested", "a", "b.txt") }), f.ctx));
+  // "./**" stays inside the policy root even with ".." segments.
+  allowed(await f.hooks.tool_call(tool("write", { path: "a/b.txt" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("write", { path: "../sibling.txt" }), f.ctx));
+  denied(await f.hooks.tool_call(tool("write", { path: "../../outside.txt" }), f.ctx));
+  // A bare relative pattern stays anchored to the policy root.
+  f.select(project([{ kind: "tool", tool: "read", path: "nested/**", action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("read", { path: "a/b.txt" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("read", { path: "../nested/a/b.txt" }), f.ctx));
+  denied(await f.hooks.tool_call(tool("read", { path: "../../outside.txt" }), f.ctx));
+  // A root-anchored subtree pattern matches any directory of that name and
+  // its contents, including the directory itself.
+  f.select(project([{ kind: "tool", tool: "read", path: "/**/node_modules/**", action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("read", { path: "a/node_modules/x/index.js" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("read", { path: "../node_modules" }), f.ctx));
+  denied(await f.hooks.tool_call(tool("read", { path: "../elsewhere/x.js" }), f.ctx));
 });

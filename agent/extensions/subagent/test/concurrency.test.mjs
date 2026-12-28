@@ -17,3 +17,21 @@ test("per-agent limits schedule without blocking other agents and preserve order
   assert.equal(peaks.execute, 1);
   assert.ok(peaks.inspect > 1);
 });
+
+test("getAgent receives the item index so per-task agent limits resolve", async () => {
+  const tasks = ["t0", "t1", "t2"];
+  const resolved = [{ agent: { name: "a" } }, { agent: { name: "b" } }, { agent: { name: "a" } }];
+  const seen = [];
+  const results = await mapWithAgentLimits(
+    tasks,
+    2,
+    { a: 1, b: 4 },
+    (task, index) => {
+      seen.push(index);
+      return resolved[index].agent.name;
+    },
+    async (task, index) => index,
+  );
+  assert.deepEqual(results, [0, 1, 2]);
+  assert.deepEqual(seen.sort(), [0, 1, 2]);
+});

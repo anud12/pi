@@ -3,10 +3,9 @@ import { mkdtemp, mkdir, writeFile, rm, symlink, readFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { createJiti } from "jiti";
+import { readdirSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { test } from "node:test";
-import { discoverAgents, effectivePermissions, embeddedAgents, loadAgentDocuments, toolsFromPermissions } from "../agents.ts";
+import { discoverAgents, effectivePermissions, embeddedAgents, loadAgentDocuments, loadEmbeddedAgents, toolsFromPermissions } from "../agents.ts";
 
 test("embedded agents have unique names and usable definitions", async () => {
   const { agents } = await discoverAgents(".", "user");
@@ -20,28 +19,65 @@ test("embedded agents have unique names and usable definitions", async () => {
   }
 });
 
-test("every agent file is discovered by its declared name", () => {
+test("every agent file is discovered by its path-derived name", () => {
   const dir = fileURLToPath(new URL("../agents/", import.meta.url));
-  const load = createJiti(import.meta.url, { interopDefault: false });
   const discovered = embeddedAgents();
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
-    const file = path.join(dir, entry.name);
-    for (const declaration of loadAgentDocuments(file)) {
-      assert.ok(discovered.some((agent) => agent.name === declaration.name), entry.name);
+  const walk = (d) => {
+    for (const entry of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".")) continue;
+      const file = path.join(d, entry.name);
+      if (entry.isDirectory()) { walk(file); continue; }
+      if (!/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
+      const name = path.relative(dir, file).split(path.sep).join("/").replace(/\.(?:ts|js|mjs|cjs|yaml|yml)$/, "");
+      assert.ok(discovered.some((agent) => agent.name === name), `${entry.name} -> ${name}`);
     }
+  };
+  walk(dir);
+});
+
+test("embedded agents in subfolders get slash-separated names", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-agents-sub-"));
+  try {
+    mkdirSync(path.join(dir, "team"), { recursive: true });
+    writeFileSync(path.join(dir, "team", "foo.yaml"), "description: d\nsystemPrompt: p\n", "utf8");
+    writeFileSync(path.join(dir, "top.yaml"), "description: d\nsystemPrompt: p\n", "utf8");
+    const agents = loadEmbeddedAgents(dir);
+    assert.deepEqual(agents.map((agent) => agent.name).sort(), ["team/foo", "top"]);
+    assert.ok(agents.every((agent) => agent.source === "user"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("embedded agent files reject a declared name", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-agents-name-"));
+  try {
+    writeFileSync(path.join(dir, "foo.yaml"), "name: foo\ndescription: d\nsystemPrompt: p\n", "utf8");
+    assert.throws(() => loadEmbeddedAgents(dir), /remove the name field/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("embedded agent files hold exactly one agent", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-agents-one-"));
+  try {
+    writeFileSync(path.join(dir, "foo.yaml"), "description: a\nsystemPrompt: p\n---\ndescription: b\nsystemPrompt: q\n", "utf8");
+    assert.throws(() => loadEmbeddedAgents(dir), /exactly one agent/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("blank permits all action kinds", async () => {
   const blank = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === "blank");
   assert.deepEqual(blank.permissions, [
-    { kind: "tool", tool: "read", path: "**", action: "allow" },
-    { kind: "tool", tool: "write", path: "**", action: "allow" },
-    { kind: "tool", tool: "edit", path: "**", action: "allow" },
-    { kind: "tool", tool: "ls", path: "**", action: "allow" },
-    { kind: "tool", tool: "find", path: "**", action: "allow" },
-    { kind: "tool", tool: "grep", path: "**", action: "allow" },
+    { kind: "tool", tool: "read", path: "/**", action: "allow" },
+    { kind: "tool", tool: "write", path: "/**", action: "allow" },
+    { kind: "tool", tool: "edit", path: "/**", action: "allow" },
+    { kind: "tool", tool: "ls", path: "/**", action: "allow" },
+    { kind: "tool", tool: "find", path: "/**", action: "allow" },
+    { kind: "tool", tool: "grep", path: "/**", action: "allow" },
     { kind: "tool", tool: "codemode", action: "allow" },
     { kind: "tool", tool: "browser", action: "allow" },
     { kind: "command", tool: "bash", command: "**", action: "allow" },

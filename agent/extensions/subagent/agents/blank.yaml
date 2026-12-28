@@ -1,13 +1,13 @@
 # blank — the default general-purpose agent and the reference example for
 # extending the subagent extension.
 #
-# TO EXTEND: copy this file to a new name (e.g. `my-agent.yaml`), change
-# `name` below (the name used for delegation, not the filename), and adjust
-# the fields. One file may hold several agents separated by `---` documents.
-# Files in this folder are discovered automatically; run /reload afterwards.
+# TO EXTEND: copy this file to a new name (e.g. `my-agent.yaml`); the agent
+# name is the file path relative to this folder, so subfolders map onto
+# "/"-separated names (e.g. `team/my-agent.yaml` -> "team/my-agent"). Adjust
+# the remaining fields. Files in this folder are discovered automatically;
+# run /reload afterwards.
 # This folder's .gitignore tracks only `blank.yaml`, so your own example
 # agents stay local unless you un-ignore them.
-name: blank
 description: General-purpose blank agent
 model: local/192.168.1.10  # "provider/id" from agent/models.json
 
@@ -19,13 +19,13 @@ model: local/192.168.1.10  # "provider/id" from agent/models.json
 # Actions: allow | ask | deny. Later rules refine earlier ones.
 permissions:
   # file tools
-  - { kind: tool, tool: read,  path: "**", action: allow }
-  - { kind: tool, tool: write, path: "**", action: allow }
-  - { kind: tool, tool: edit,  path: "**", action: allow }
+  - { kind: tool, tool: read,  path: "/**", action: allow }
+  - { kind: tool, tool: write, path: "/**", action: allow }
+  - { kind: tool, tool: edit,  path: "/**", action: allow }
   # search / list
-  - { kind: tool, tool: ls,    path: "**", action: allow }
-  - { kind: tool, tool: find,  path: "**", action: allow }
-  - { kind: tool, tool: grep,  path: "**", action: allow }
+  - { kind: tool, tool: ls,    path: "/**", action: allow }
+  - { kind: tool, tool: find,  path: "/**", action: allow }
+  - { kind: tool, tool: grep,  path: "/**", action: allow }
   # capability tools (no path argument; path rules cannot match them)
   - { kind: tool, tool: codemode, action: allow }
   - { kind: tool, tool: browser,  action: allow }

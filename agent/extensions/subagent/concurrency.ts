@@ -3,7 +3,7 @@ export async function mapWithAgentLimits<TIn, TOut>(
   getAgent: (item: TIn, index: number) => string, fn: (item: TIn, index: number) => Promise<TOut>,
 ): Promise<TOut[]> {
   const results = new Array<TOut>(items.length);
-  const pending = items.map((item, index) => ({ item, index, agent: getAgent(item) }));
+  const pending = items.map((item, index) => ({ item, index, agent: getAgent(item, index) }));
   const active = new Map<string, number>();
   const running = new Set<Promise<void>>();
   while (pending.length || running.size) {

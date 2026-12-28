@@ -50,7 +50,8 @@ pairs defined in `models.json`.
 
 Agent definitions live in `agent/extensions/subagent/agents/` (YAML or TypeScript).
 `blank.yaml` is the default general-purpose agent and the documented reference
-example: copy it, change `name`, and adjust `model`,
+example: copy it to a new filename — the agent name is the file path relative to
+`agents/` (subfolders become `/`-separated names) — and adjust `model`,
 `permissions`, and `mcp` as needed. Files are discovered automatically; run
 `/reload` in Pi afterwards. The folder's `.gitignore` tracks only `blank.yaml`,
 so your own agents stay local unless un-ignored.

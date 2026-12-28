@@ -12,7 +12,7 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 	return effectivePermissions(agent);
 }
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
-import { registerPermissions } from "./permissions.ts";
+import { principalRules, registerPermissions, subagentDecision } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
 import { parseModelSpec } from "./model-spec.ts";
 import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
@@ -105,8 +105,44 @@ export default function (pi: ExtensionAPI) {
 			delegated ? embeddedAgents().find((agent) => agent.name === delegated) : getSelectedAgent(),
 		);
 	});
-	pi.on("before_agent_start", (_event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
 		syncAgentMcpServers(pi, getSelectedAgent());
+		try {
+			// Tell the model which agents the subagent tool can invoke this turn.
+			// Discovery is code-free: built-ins plus the project root's .pi_agent.yaml;
+			// .pi_local code is only listed once the caller approves it. Each agent
+			// name is decided individually, expanding "*" wildcard rules into the
+			// concrete names they cover.
+			const sections = event.systemPromptOptions.sections;
+			const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
+			const rules = principalRules(getSelectedAgent());
+			const discovery = await discoverAgents(ctx.cwd, "both");
+			// Only the agents the current principal may actually delegate to are
+			// listed; each name is decided individually, expanding "*" wildcards.
+			const lines = discovery.agents.flatMap((agent) => {
+				const action = subagentDecision(rules, agent.name, root);
+				if (action === "deny") return [];
+				const description = agent.description.replace(/\s+/g, " ").trim();
+				const status = action === "ask" ? "delegatable (asks approval)" : "delegatable";
+				return [`- ${agent.name} (${agent.source}): ${description} — ${status}`];
+			});
+			if (!lines.length) {
+				sections.available_agents = discovery.projectAgentsDir
+					? `Available subagents: none delegatable yet. A .pi_local package exists (${discovery.projectAgentsDir}); its agents join the list after project code approval.`
+					: "Available subagents: none. The subagent tool has no agents to invoke in this project.";
+				return;
+			}
+			let text = [
+				"Delegate tasks with the subagent tool. These agents are currently delegatable (wildcard permission rules are applied per name):",
+				...lines,
+			].join("\n");
+			if (discovery.projectAgentsDir) {
+				text += `\n- A .pi_local package also exists (${discovery.projectAgentsDir}); its agents join this list after project code approval.`;
+			}
+			sections.available_agents = text;
+		} catch {
+			delete event.systemPromptOptions.sections.available_agents;
+		}
 	});
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
@@ -122,6 +158,7 @@ export default function (pi: ExtensionAPI) {
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Built-in agents are embedded in the extension; project-local agents come from the project's .pi_local package (agentScope \"both\" or \"project\").",
+			"The system prompt's <available_agents> section lists the agents that can currently be invoked, with a description for each; when none exist it says so.",
 		].join(" "),
 		parameters: SubagentParams,
 

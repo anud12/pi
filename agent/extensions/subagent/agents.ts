@@ -22,7 +22,12 @@ export type AgentPermission =
 
 /** Shared declaration for an embedded agent. */
 export interface AgentDeclaration {
- name: string;
+ /**
+  * Embedded agents derive their name from the file path relative to the
+  * agents directory (subfolders become "/"-separated name segments), so
+  * declaring it there is an error. Project-local declarations must provide it.
+  */
+ name?: string;
  description: string;
  model?: string;
  systemPrompt: string;
@@ -63,6 +68,8 @@ import * as localApi from "./local-api.ts";
 
 export type AgentScope = "user" | "project" | "both";
 export interface AgentConfig extends AgentDeclaration {
+ /** Embedded agents: derived from the file path; project agents: declared. */
+ name: string;
  source: "user" | "project";
  filePath: string;
 }
@@ -79,13 +86,25 @@ export function effectivePermissions(agent: AgentConfig): AgentPermission[] {
  return [...(agent.permissions ?? [])];
 }
 
+/**
+ * An agent name: one or more "/"-separated segments. Each segment starts with
+ * a word character and contains only word characters, "." or "-". Embedded
+ * agents get their name from the file path relative to the agents directory,
+ * so subfolders map onto "/"-separated names (e.g. agents/team/foo.yaml ->
+ * "team/foo").
+ */
+const AGENT_NAME = String.raw`\w[\w.-]*(?:\/\w[\w.-]*)*`;
+const AGENT_NAME_RE = new RegExp(`^${AGENT_NAME}$`);
+/** An exact agent name (no wildcard), used by maxConcurrent rules. */
+const EXACT_AGENT_RE = AGENT_NAME_RE;
+/** A subagent rule selector: an exact agent name or the "*" wildcard. */
+const SUBAGENT_SELECTOR_RE = new RegExp(`^(?:\\*|${AGENT_NAME})$`);
+
 // Load trusted user-installed agent files once at extension startup. Jiti also
 // handles TypeScript when Pi runs on Node versions without native TS support.
 const moduleUrl = typeof __filename === "string" ? pathToFileURL(__filename).href : import.meta.url;
 const agentsDir = fileURLToPath(new URL("./agents/", moduleUrl));
 const agentLoader = createJiti(moduleUrl, { interopDefault: false });
-const embedded: AgentConfig[] = [];
-const embeddedNames = new Set<string>();
 /** Load one agent file: a YAML file may hold several "---" separated agents. */
 export function loadAgentDocuments(file: string): AgentDeclaration[] {
  if (/\.(?:yaml|yml)$/.test(file)) {
@@ -96,20 +115,51 @@ export function loadAgentDocuments(file: string): AgentDeclaration[] {
  return [unwrapModuleDefault(agentLoader(file))];
 }
 
-for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
- if (!entry.isFile() || !/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) || entry.name.endsWith(".d.ts")) continue;
- const file = path.join(agentsDir, entry.name);
- let documents: AgentDeclaration[];
- try {
-  documents = loadAgentDocuments(file);
- } catch (error) {
-  throw new Error(`Failed to load agent file ${file}: ${error instanceof Error ? error.message : String(error)}`);
- }
- for (const agent of documents) {
-  if (!agent || typeof agent !== "object" || typeof agent.name !== "string" || !/^\w[\w.-]*$/.test(agent.name) || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
-   throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid name, description and systemPrompt`);
+/** Recursively list agent files under a directory, skipping hidden entries. */
+function* walkAgentFiles(dir: string): Generator<string> {
+ for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  if (entry.name.startsWith(".")) continue;
+  const file = path.join(dir, entry.name);
+  if (entry.isDirectory()) {
+   yield* walkAgentFiles(file);
+  } else if (/\.(?:ts|js|mjs|cjs|yaml|yml)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+   yield file;
   }
-  if (agent.sideAgent !== undefined) {
+ }
+}
+
+/** The agent name is the file path relative to `dir`, without extension. */
+function agentNameFromPath(dir: string, file: string): string {
+ return path.relative(dir, file).split(path.sep).join("/").replace(/\.(?:ts|js|mjs|cjs|yaml|yml)$/, "");
+}
+
+/**
+ * Load every agent file under `dir`. Each agent's name is its file path
+ * relative to `dir` (without extension), so subfolders map onto "/"-separated
+ * names (e.g. team/foo.yaml -> "team/foo"). A file holds exactly one agent
+ * and must not declare a `name` field.
+ */
+export function loadEmbeddedAgents(dir: string): AgentConfig[] {
+ const agents: AgentConfig[] = [];
+ const names = new Set<string>();
+ for (const file of walkAgentFiles(dir)) {
+  const name = agentNameFromPath(dir, file);
+  if (!AGENT_NAME_RE.test(name)) throw new Error(`Invalid agent name ${JSON.stringify(name)} derived from ${file}: each path segment must start with a word character and contain only word characters, "." or "-"`);
+  let documents: AgentDeclaration[];
+  try {
+   documents = loadAgentDocuments(file);
+  } catch (error) {
+   throw new Error(`Failed to load agent file ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (documents.length !== 1) throw new Error(`Invalid agent file ${file}: the agent name comes from the file path, so a file holds exactly one agent`);
+  const agent = documents[0];
+  if (!agent || typeof agent !== "object" || typeof agent.description !== "string" || !agent.description.trim() || typeof agent.systemPrompt !== "string" || !agent.systemPrompt.trim()) {
+   throw new Error(`Invalid agent declaration in ${file}: expected a default export with a valid description and systemPrompt`);
+  }
+  if ("name" in agent) {
+   throw new Error(`Invalid agent declaration in ${file}: the name is derived from the file path (${JSON.stringify(name)}); remove the name field`);
+  }
+  if ("sideAgent" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: sideAgent has been removed; Side Agent functionality is gone`);
   }
   if ("tools" in agent) {
@@ -118,11 +168,15 @@ for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true }).sort((a, 
   if ("mcp" in agent) {
    throw new Error(`Invalid agent declaration in ${file}: mcp has been removed; declare { kind: mcp, name, options } permission rules instead`);
   }
-  if (embeddedNames.has(agent.name)) throw new Error(`Duplicate agent name ${JSON.stringify(agent.name)} in ${file}`);
-  embeddedNames.add(agent.name);
-  embedded.push({ ...agent, source: "user", filePath: `built-in:${agent.name}` });
+  if (names.has(name)) throw new Error(`Duplicate agent name ${JSON.stringify(name)} in ${file}`);
+  names.add(name);
+  agents.push({ ...agent, name, source: "user", filePath: `built-in:${name}` });
  }
+ return agents;
 }
+
+// Load trusted user-installed agent files once at extension startup.
+const embedded = loadEmbeddedAgents(agentsDir);
 
 /** Synchronous access to the embedded (built-in) agents, for startup defaults. */
 export function embeddedAgents(): AgentConfig[] {
@@ -209,7 +263,7 @@ async function localImportAliases(): Promise<Record<string, string>> {
  return aliases;
 }
 
-function validateDeclaration(value: unknown, sourcePath: string, index: number): AgentDeclaration | string {
+function validateDeclaration(value: unknown, sourcePath: string, index: number): (AgentDeclaration & { name: string }) | string {
  const where = `project agent ${index + 1} in ${sourcePath}`;
  const fail = (message: string): string => `${where}: ${message}`;
  if (typeof value !== "object" || value === null) return fail("declaration is not an object");
@@ -243,7 +297,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    }
    if (typeof rule.path !== "string" || !(rule.path as string).trim()) return fail(`permissions[${i}] must specify a non-empty path`);
    if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) return fail(`permissions[${i}] (kind tool) must specify the tool it covers`);
-   if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) return fail(`permissions[${i}] (kind subagent) must declare the agent it covers (a name or *)`);
+   if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !SUBAGENT_SELECTOR_RE.test(rule.agent))) return fail(`permissions[${i}] (kind subagent) must declare the agent it covers (a name or *)`);
    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
@@ -256,10 +310,10 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
     }
     if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) return fail(`permissions[${i}].${key} must be a non-empty string`);
    }
-   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !(/^[\w][\w.-]*$/.test(rule.agent)) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent and a positive integer on an allow rule`);
+   if ("maxConcurrent" in rule && (rule.action !== "allow" || typeof rule.agent !== "string" || !EXACT_AGENT_RE.test(rule.agent) || !Number.isSafeInteger(rule.maxConcurrent) || (rule.maxConcurrent as number) <= 0)) return fail(`permissions[${i}].maxConcurrent requires an exact agent and a positive integer on an allow rule`);
   }
  }
- return decl as unknown as AgentDeclaration;
+ return decl as unknown as AgentDeclaration & { name: string };
 }
 
 async function loadLocalAgents(dir: string, errors: string[]): Promise<AgentConfig[]> {

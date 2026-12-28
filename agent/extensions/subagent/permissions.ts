@@ -29,13 +29,32 @@ function normalizedPath(value: string, root: string): string {
   return path.resolve(root, value).replaceAll("\\", "/");
 }
 /**
+ * The rule pattern and how to match it. A pattern starting with "/" is
+ * anchored at the filesystem root and matched against absolute target paths;
+ * on Windows it also matches any drive path (C:/...), so "/**" covers the
+ * whole filesystem. Every other pattern (bare or "./"-prefixed, relative or
+ * absolute) resolves against the policy root as before.
+ */
+function rulePathPattern(rulePath: string, root: string): { pat: string; driveOptional: boolean } {
+  if (rulePath.startsWith("/")) {
+    const pat = rulePath.replaceAll("\\", "/");
+    return { pat, driveOptional: process.platform === "win32" && !/^[A-Za-z]:\//.test(pat) };
+  }
+  return { pat: normalizedPath(rulePath, root), driveOptional: false };
+}
+function matchPath(value: string, pattern: string): boolean {
+  return matches(value, pattern) || matchesDirectorySelf(value, pattern);
+}
+/**
  * Patterns ending in /<wildcard> describe a directory's contents; the
  * directory itself also counts as a match, so a single "./**" rule covers
- * the folder and all of its descendants.
+ * the folder and all of its descendants. Literal prefixes match exactly;
+ * wildcard prefixes (e.g. a root-anchored directory-subtree pattern) match
+ * any path the prefix pattern describes.
  */
 function matchesDirectorySelf(value: string, pattern: string): boolean {
   const suffix = /\/\*+$/.exec(pattern);
-  return suffix !== null && value === pattern.slice(0, suffix.index);
+  return suffix !== null && matches(value, pattern.slice(0, suffix.index));
 }
 function matchesRule(rule: Rule, request: Request, root: string): boolean {
   if (rule.kind !== request.kind) {
@@ -51,8 +70,10 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
   if (rule.path !== undefined) {
     if (request.path === undefined) return false;
     const req = normalizedPath(request.path, root);
-    const pat = normalizedPath(rule.path, root);
-    if (!matches(req, pat) && !matchesDirectorySelf(req, pat)) return false;
+    const { pat, driveOptional } = rulePathPattern(rule.path, root);
+    // A "/"-anchored pattern on Windows also matches drive-qualified paths
+    // ("/dir/**" covers "C:/dir/**").
+    if (!matchPath(req, pat) && !(driveOptional && matchPath(req.replace(/^[A-Za-z]:/, ""), pat))) return false;
   }
   // An api-scoped rule only covers the listed capabilities of the tool.
   if (rule.api !== undefined && (request.api === undefined || !rule.api.includes(request.api))) return false;
@@ -97,6 +118,28 @@ function decision(request: Request, root: string, rules: AgentPermission[]): Rul
   let action: Rule["action"] = "deny";
   for (const rule of rules) if (matchesRule(rule, request, root)) action = rule.action;
   return action;
+}
+
+/**
+ * The permission rules of the current principal, mirroring permitted(): the
+ * selected agent, a delegated built-in identity, or the serialized rules of a
+ * child process. Used by the available-agents prompt section.
+ */
+export function principalRules(selected: AgentConfig | undefined): AgentPermission[] {
+  const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
+  const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
+  try {
+    return selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
+  } catch { return []; }
+}
+
+/**
+ * The subagent delegation decision for one concrete agent name at a path.
+ * Wildcard ("*") selectors are applied per name, so callers can expand them
+ * into a list of specific names.
+ */
+export function subagentDecision(rules: AgentPermission[], agent: string, root: string): "allow" | "ask" | "deny" {
+  return decision({ kind: "subagent", agent, path: root }, root, rules) as "allow" | "ask" | "deny";
 }
 
 export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: ExtensionContext) => AgentConfig | undefined): void {
