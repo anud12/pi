@@ -46,6 +46,20 @@ function matchPath(value: string, pattern: string): boolean {
   return matches(value, pattern) || matchesDirectorySelf(value, pattern);
 }
 /**
+ * Command selectors match like matches(), except "*" also spans "/": a
+ * command string is not a path, and arguments routinely contain slashes
+ * ("node tools/x.mjs", "git -C C:/repo status").
+ */
+function matchesCmd(value: string, pattern: string): boolean {
+  let regex = "^";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "*") { regex += ".*"; while (pattern[i + 1] === "*") i++; }
+    else regex += /[\\^$+?.()|{}\[\]]/.test(c) ? `\\${c}` : c;
+  }
+  return new RegExp(`${regex}$`, process.platform === "win32" ? "i" : "").test(value);
+}
+/**
  * Patterns ending in /<wildcard> describe a directory's contents; the
  * directory itself also counts as a match, so a single "./**" rule covers
  * the folder and all of its descendants. Literal prefixes match exactly;
@@ -64,10 +78,17 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
       && request.tool.startsWith(`mcp__${rule.name}__`)) { /* fall through to the path check */ }
     else return false;
   }
-  // A command rule must declare its path: without one it would match any cwd.
-  if (rule.kind === "command" && (rule.path === undefined || !String(rule.path).trim())) return false;
+  // A command rule must declare its path and the command it covers:
+  // without either it would match any cwd / any command. For the shell-free
+  // "command" tool a pure-wildcard selector ("**") names nothing: everything
+  // is denied by default unless a rule explicitly names the command.
+  if (rule.kind === "command") {
+    if (rule.path === undefined || !String(rule.path).trim()) return false;
+    if (rule.command === undefined || !String(rule.command).trim()) return false;
+    if (rule.tool === "command" && /^\*+$/.test(rule.command.trim())) return false;
+  }
   for (const key of ["tool", "command", "agent"] as const) {
-    if (rule[key] !== undefined && (request[key] === undefined || !matches(request[key]!, rule[key]!))) return false;
+    if (rule[key] !== undefined && (request[key] === undefined || !(key === "command" && rule.kind === "command" ? matchesCmd(request[key]!, rule[key]!) : matches(request[key]!, rule[key]!)))) return false;
   }
   if (rule.path !== undefined) {
     if (request.path === undefined) return false;
@@ -99,6 +120,7 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
       continue;
     }
     if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
+    if (rule.kind === "command" && (typeof rule.command !== "string" || !(rule.command as string).trim())) throw new Error("Invalid agent permission");
     if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) throw new Error("Invalid agent permission");
     if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
     const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
@@ -123,6 +145,13 @@ function decision(request: Request, root: string, rules: AgentPermission[]): Rul
 }
 
 /**
+ * The shell-free "command" tool denies by default: a rule covers a command
+ * only when its selector names it, so a pure-wildcard selector ("**", "*")
+ * matches nothing and must not silently re-open the surface. No deny list to
+ * maintain — anything unlisted is denied.
+ */
+
+/**
  * The permission rules of the current principal, mirroring permitted(): the
  * selected agent, a delegated built-in identity, or the serialized rules of a
  * child process. Used by the available-agents prompt section.
@@ -145,12 +174,17 @@ export function subagentDecision(rules: AgentPermission[], agent: string, root: 
 }
 
 export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: ExtensionContext) => AgentConfig | undefined): void {
+  function currentRules(ctx: ExtensionContext): AgentPermission[] {
+    const selected = getSelectedAgent(ctx);
+    const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
+    const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
+    try {
+      return selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
+    } catch { return []; }
+  }
   async function permitted(request: Request, root: string, ctx: ExtensionContext): Promise<boolean> {
     try {
-      const selected = getSelectedAgent(ctx);
-      const principal = selected?.name ?? process.env.PI_PERMISSION_AGENT;
-      const builtin = principal ? embeddedAgents().find((agent) => agent.name === principal) : undefined;
-      const rules = selected ? agentRules(selected) : builtin ? agentRules(builtin) : principal ? childProjectRules(process.env.PI_PERMISSION_AGENT_PERMISSIONS) : [];
+      const rules = currentRules(ctx);
       const action = decision(request, root, rules);
       if (action !== "ask") return action === "allow";
       return !!ctx?.hasUI && typeof ctx.ui?.confirm === "function" && await ctx.ui.confirm("Allow action?", JSON.stringify(request, null, 2));
@@ -167,7 +201,7 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
         return { kind: "subagent", agent: typeof task.agent === "string" ? task.agent : "", path: typeof task.cwd === "string" ? path.resolve(ctx.cwd, task.cwd) : ctx.cwd };
       });
       if (!requests.length) return { block: true, reason: "Permission denied: empty subagent request" };
-    } else if (event.toolName === "bash" || event.toolName === "powershell") {
+    } else if (event.toolName === "bash") {
       requests = [{ kind: "command", tool: event.toolName, command: typeof input.command === "string" ? input.command : "", path: path.resolve(ctx.cwd) }];
     } else if (event.toolName === "command") {
       // The shell-free "command" tool: every pipeline step is checked as its
