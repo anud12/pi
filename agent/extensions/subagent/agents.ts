@@ -4,7 +4,7 @@
  * also name the `tool` they cover.
  */
 export type AgentPermission =
- | { kind: "tool"; action: "allow" | "deny" | "ask"; tool: string | string[]; path: string;
+ | { kind: "tool"; action: "allow" | "deny" | "ask"; tool: string | string[]; path: string | string[];
    /**
     * Tool-kind only: the capabilities ("api" entries) of the tool this rule
     * covers, e.g. ["navigate", "view", "click"] for the browser tool. A tool
@@ -12,11 +12,12 @@ export type AgentPermission =
     * Rules without api cover every capability of the tool.
     */
    api?: string[] }
- | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string | string[]; command?: string; path: string }
+ | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string | string[]; command?: string; path: string | string[] }
  | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string;
    /** mcp.json-style server config (command or url plus options). */
-   options: Record<string, unknown> }
- | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent: string; path: string;
+   options: Record<string, unknown>;
+   path?: string | string[] }
+ | { kind: "subagent"; action: "allow" | "deny" | "ask"; agent: string; path: string | string[];
    /** Per-parallel-call concurrency cap for a named delegated agent. */
    maxConcurrent?: number };
 
@@ -60,10 +61,10 @@ export function toolsFromPermissions(rules: AgentPermission[]): string[] | null 
 }
 
 /**
- * True when a `tool` selector is a non-empty string or a non-empty array of
- * non-empty strings.
+ * True when a selector (a tool name, a path glob, ...) is a non-empty string
+ * or a non-empty array of non-empty strings.
  */
-export function isToolSelector(value: unknown): boolean {
+export function isSelectorList(value: unknown): boolean {
  if (typeof value === "string") return !!value.trim();
  return Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && !!v.trim());
 }
@@ -320,8 +321,8 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
     }
     continue;
    }
-   if (typeof rule.path !== "string" || !(rule.path as string).trim()) return fail(`permissions[${i}] must specify a non-empty path`);
-   if (rule.kind === "tool" && !isToolSelector(rule.tool)) return fail(`permissions[${i}] (kind tool) must specify the tool it covers (a name or a list of names)`);
+   if (!isSelectorList(rule.path)) return fail(`permissions[${i}] must specify a non-empty path or a list of paths`);
+   if (rule.kind === "tool" && !isSelectorList(rule.tool)) return fail(`permissions[${i}] (kind tool) must specify the tool it covers (a name or a list of names)`);
    if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !SUBAGENT_SELECTOR_RE.test(rule.agent))) return fail(`permissions[${i}] (kind subagent) must declare the agent it covers (a name or *)`);
    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
@@ -333,8 +334,8 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
      if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value) => typeof value !== "string" || !value.trim())) return fail(`permissions[${i}].api must be a non-empty array of non-empty strings`);
      continue;
     }
-    if (key === "tool") {
-     if (!isToolSelector(rule[key])) return fail(`permissions[${i}].${key} must be a non-empty string or a non-empty array of non-empty strings`);
+    if (key === "tool" || key === "path") {
+     if (!isSelectorList(rule[key])) return fail(`permissions[${i}].${key} must be a non-empty string or a non-empty array of non-empty strings`);
      continue;
     }
     if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) return fail(`permissions[${i}].${key} must be a non-empty string`);

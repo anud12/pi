@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions, isToolSelector } from "./agents.ts";
+import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions, isSelectorList } from "./agents.ts";
 
 /** Effective rules for an agent: its declared rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
@@ -10,7 +10,7 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 // Loose mirror of AgentPermission for pattern matching; agent definitions
 // enforce the required selectors (path on every rule, tool on tool rules)
 // at validation time.
-type Rule = { kind: string; action: string; tool?: string | string[]; path?: string; command?: string | string[]; agent?: string | string[]; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
+type Rule = { kind: string; action: string; tool?: string | string[]; path?: string | string[]; command?: string | string[]; agent?: string | string[]; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
 interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
@@ -98,10 +98,15 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
   if (rule.path !== undefined) {
     if (request.path === undefined) return false;
     const req = normalizedPath(request.path, root);
-    const { pat, driveOptional } = rulePathPattern(rule.path, root);
-    // A "/"-anchored pattern on Windows also matches drive-qualified paths
-    // ("/dir/**" covers "C:/dir/**").
-    if (!matchPath(req, pat) && !(driveOptional && matchPath(req.replace(/^[A-Za-z]:/, ""), pat))) return false;
+    // A list of path globs matches when any single glob matches.
+    const paths = Array.isArray(rule.path) ? rule.path : [rule.path];
+    const ok = paths.some((rulePath) => {
+      const { pat, driveOptional } = rulePathPattern(rulePath, root);
+      // A "/"-anchored pattern on Windows also matches drive-qualified paths
+      // ("/dir/**" covers "C:/dir/**").
+      return matchPath(req, pat) || (driveOptional && matchPath(req.replace(/^[A-Za-z]:/, ""), pat));
+    });
+    if (!ok) return false;
   }
   // An api-scoped rule only covers the listed capabilities of the tool.
   if (rule.api !== undefined && (request.api === undefined || !rule.api.includes(request.api))) return false;
@@ -120,13 +125,13 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     if (rule.kind === "mcp") {
       if (typeof rule.name !== "string" || !/^[A-Za-z0-9_-]+$/.test(rule.name)) throw new Error("Invalid agent permission");
       if (typeof rule.options !== "object" || rule.options === null || Array.isArray(rule.options)) throw new Error("Invalid agent permission");
-      if ("path" in rule && (typeof rule.path !== "string" || !(rule.path as string).trim())) throw new Error("Invalid agent permission");
+      if ("path" in rule && !isSelectorList(rule.path)) throw new Error("Invalid agent permission");
       if (Object.keys(rule).some((key) => !["kind", "action", "name", "options", "path"].includes(key))) throw new Error("Invalid agent permission selector");
       continue;
     }
-    if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
+    if (!isSelectorList(rule.path)) throw new Error("Invalid agent permission");
     if (rule.kind === "command" && (typeof rule.command !== "string" || !(rule.command as string).trim())) throw new Error("Invalid agent permission");
-    if (rule.kind === "tool" && !isToolSelector(rule.tool)) throw new Error("Invalid agent permission");
+    if (rule.kind === "tool" && !isSelectorList(rule.tool)) throw new Error("Invalid agent permission");
     if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
     const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
@@ -136,8 +141,8 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
         if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value: unknown) => typeof value !== "string" || !value.trim())) throw new Error("Invalid agent permission selector");
         continue;
       }
-      if (key === "tool") {
-        if (!isToolSelector(rule[key])) throw new Error("Invalid agent permission selector");
+      if (key === "tool" || key === "path") {
+        if (!isSelectorList(rule[key])) throw new Error("Invalid agent permission selector");
         continue;
       }
       if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) throw new Error("Invalid agent permission selector");

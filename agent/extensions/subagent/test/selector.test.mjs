@@ -54,6 +54,7 @@ const fixtureRoot = mkdtempSync(path.join(tmpdir(), "selector-fixture-"));
     permissions: [
       { kind: "tool", tool: "read", path: ".", action: "allow" },
       { kind: "tool", tool: "read", path: "./**", action: "allow" },
+      { kind: "tool", tool: "grep", path: ["./**", "/tmp/**"], action: "allow" },
       { kind: "command", tool: "bash", command: "**", path: ".", action: "allow" },
       { kind: "subagent", action: "allow", agent: "worker-a", path: ".", maxConcurrent: 1 },
     ],
@@ -69,7 +70,7 @@ test("blank is selected initially and restores tools after selecting another age
   await h.commands.agent("fixture-worker", h.ctx);
   assert.equal(h.getModel().id, "192.168.1.10_thinking");
   assert.equal(h.getThinking(), undefined);
-  assert.deepEqual(h.getTools(), ["read", "bash", "subagent"]);
+  assert.deepEqual(h.getTools(), ["read", "grep", "bash", "subagent"]);
   const event = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.selected_agent, /inspection agent/);

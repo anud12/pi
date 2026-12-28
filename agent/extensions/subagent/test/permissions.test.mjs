@@ -55,6 +55,12 @@ test("selected project rules are used directly and paths use the proper roots", 
   allowed(await f.hooks.tool_call(tool("read", { path: "file.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("read", { path: "../other.txt" }), f.ctx));
   denied(await f.hooks.tool_call(tool("write", { path: "file.txt" }), f.ctx));
+  // A path list matches when any single glob matches.
+  f.select(project([{ kind: "tool", tool: "read", path: ["./nested/**", "./other*"], action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("read", { path: "../other.txt" }), f.ctx));
+  // An unmatched list still denies.
+  f.select(project([{ kind: "tool", tool: "read", path: ["./nested/**", "/nowhere/**"], action: "allow" }]));
+  denied(await f.hooks.tool_call(tool("read", { path: "../other.txt" }), f.ctx));
 });
 
 test("denial messages explain policy root and scoped rules", async (t) => {
@@ -86,7 +92,7 @@ test("child project permissions are validated, default deny, and never load repo
   denied(await f.hooks.tool_call(event, f.ctx));
   process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "read", path: "./nested/**", action: "allow" }]);
   allowed(await f.hooks.tool_call(event, f.ctx));
-  const invalid = ["{", "null", "{}", JSON.stringify([null]), JSON.stringify([{ kind: "tool", action: "allow", command: "x" }]), JSON.stringify([{ kind: "tool", action: "allow", tool: " " }]), JSON.stringify([{ kind: "tool", action: "allow", principal: "*" }]), JSON.stringify([{ kind: "command", action: "grant" }]), JSON.stringify([{ kind: "subagent", action: "allow", agent: "*", maxConcurrent: 1 }]), JSON.stringify([{ kind: "tool", tool: "read", action: "allow" }]), JSON.stringify([{ kind: "tool", action: "allow" }, { kind: "bad", action: "allow" }])];
+  const invalid = ["{", "null", "{}", JSON.stringify([null]), JSON.stringify([{ kind: "tool", action: "allow", command: "x" }]), JSON.stringify([{ kind: "tool", action: "allow", tool: " " }]), JSON.stringify([{ kind: "tool", action: "allow", principal: "*" }]), JSON.stringify([{ kind: "command", action: "grant" }]), JSON.stringify([{ kind: "subagent", action: "allow", agent: "*", maxConcurrent: 1 }]), JSON.stringify([{ kind: "tool", tool: "read", action: "allow" }]), JSON.stringify([{ kind: "tool", action: "allow" }, { kind: "bad", action: "allow" }]), JSON.stringify([{ kind: "tool", tool: "read", path: [], action: "allow" }]), JSON.stringify([{ kind: "tool", tool: "read", path: ["./**", ""], action: "allow" }]), JSON.stringify([{ kind: "tool", tool: "read", path: " ", action: "allow" }])];
   for (const value of invalid) {
     process.env.PI_PERMISSION_AGENT_PERMISSIONS = value;
     denied(await f.hooks.tool_call(event, f.ctx));
