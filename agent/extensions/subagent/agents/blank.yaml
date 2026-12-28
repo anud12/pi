@@ -32,9 +32,7 @@ permissions:
   - { kind: tool, tool: codemode, action: allow }
   - { kind: tool, tool: browser,  action: allow }
   # command execution (no command rules = default deny; "**" allows all)
-  - { kind: command, tool: command, command: "ls*", path: "/**", action: allow }
-  - { kind: command, tool: command, command: "git *", path: "/**", action: allow }
-  - { kind: command, tool: user_bash,  command: "**", path: "/**", action: allow }
+  - { kind: command, tool: command, command: "**", path: "/**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, agent: "blank", action: allow }
   # MCP servers are permission rules too: `name` is the server name and
