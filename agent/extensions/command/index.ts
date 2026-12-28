@@ -18,7 +18,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const MAX_STEPS = 4;
 const MAX_ARGS = 8;
-const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT = 32_768;
 
 const truncate = (s: string, max = MAX_OUTPUT): string =>
@@ -35,17 +34,19 @@ interface StepResult {
 	stderr: string;
 	code: number | null;
 	error?: string;
+	killed?: boolean;
 }
 
-/** Single step goes through pi.exec (timeout/maxBuffer/truncation for free). */
+/** Single step goes through pi.exec (maxBuffer/truncation for free). */
 async function runSingle(
 	pi: ExtensionAPI,
 	step: { command: string; args: string[] },
 	dir: string,
 	signal: AbortSignal | undefined,
+	timeout: number | undefined,
 ): Promise<StepResult> {
-	const r = await pi.exec(step.command, step.args, { cwd: dir, timeout: TIMEOUT_MS, signal });
-	return { stdout: r.stdout, stderr: r.stderr, code: r.code };
+	const r = await pi.exec(step.command, step.args, { cwd: dir, timeout, signal });
+	return { stdout: r.stdout, stderr: r.stderr, code: r.code, killed: r.killed };
 }
 
 /** Multi-step pipeline: spawn each program, chain stdout -> next stdin. */
@@ -53,6 +54,7 @@ async function runPipeline(
 	steps: Array<{ command: string; args: string[] }>,
 	dir: string,
 	signal: AbortSignal | undefined,
+	timeout: number | undefined,
 ): Promise<{ results: StepResult[]; code: number | null; killed: boolean }> {
 	const procs = steps.map((s) => spawn(s.command, s.args, { cwd: dir }));
 	for (let i = 0; i < procs.length - 1; i++) {
@@ -67,7 +69,7 @@ async function runPipeline(
 			for (const p of procs) p.kill();
 		}
 	};
-	const timer = setTimeout(killAll, TIMEOUT_MS);
+	const timer = timeout !== undefined ? setTimeout(killAll, timeout) : undefined;
 	const onAbort = () => killAll();
 	signal?.addEventListener("abort", onAbort);
 
@@ -90,7 +92,7 @@ async function runPipeline(
 		);
 		return { results, code: results[results.length - 1]?.code ?? null, killed };
 	} finally {
-		clearTimeout(timer);
+		if (timer !== undefined) clearTimeout(timer);
 		signal?.removeEventListener("abort", onAbort);
 	}
 }
@@ -118,6 +120,11 @@ const paramsSchema = Type.Object({
 	cwd: Type.String({
 		description: "Folder to run in (REQUIRED). Relative paths resolve against the session cwd.",
 	}),
+	timeout_ms: Type.Optional(
+		Type.Number({
+			description: "Kill the command after this many milliseconds. Omit for no timeout (runs until completion).",
+		}),
+	),
 });
 
 export default function (pi: ExtensionAPI) {
@@ -130,7 +137,8 @@ export default function (pi: ExtensionAPI) {
 			"Pipeline: {steps: [{command: \"rg\", args: [\"TODO\", \"src\"]}, {command: \"head\", args: [\"-n\", \"20\"]}], cwd: \".\"}. " +
 			"No shell features: no pipes-as-string, redirects, &&, globs, or $(). " +
 			"cwd is required. Each step is checked against permission rules ({kind: command, tool: \"command\"}); " +
-			"unlisted commands are denied.",
+			"unlisted commands are denied. Optional timeout_ms (milliseconds) kills the call; by default it runs " +
+			"until completion.",
 		promptSnippet:
 			"Run programs without a shell (Dockerfile CMD exec form); pipelines via steps[]",
 		promptGuidelines: [
@@ -162,6 +170,7 @@ export default function (pi: ExtensionAPI) {
 				throw new Error(`command: ${steps.length} steps exceeds the limit (${MAX_STEPS})`);
 			}
 			const dir = resolve(ctx.cwd, params.cwd);
+			const timeout = typeof params.timeout_ms === "number" && params.timeout_ms > 0 ? params.timeout_ms : undefined;
 			for (const step of steps) {
 				if (step.args.length > MAX_ARGS) {
 					throw new Error(`command: '${step.command}' got ${step.args.length} args, max is ${MAX_ARGS}`);
@@ -172,10 +181,11 @@ export default function (pi: ExtensionAPI) {
 			let code: number | null;
 			let killed = false;
 			if (steps.length === 1) {
-				results = [await runSingle(pi, steps[0], dir, signal)];
+				results = [await runSingle(pi, steps[0], dir, signal, timeout)];
 				code = results[0].code;
+				killed = results[0].killed === true;
 			} else {
-				const run = await runPipeline(steps, dir, signal);
+				const run = await runPipeline(steps, dir, signal, timeout);
 				results = run.results;
 				code = run.code;
 				killed = run.killed;
