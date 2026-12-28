@@ -232,7 +232,7 @@ export default function (pi: ExtensionAPI) {
 				.map((s) => [s.command ?? "", ...(s.args ?? [])].filter((x) => x !== "").join(" "))
 				.join("  |  ");
 			const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : "";
-			return new Text(`${theme.fg("toolTitle", `$ ${rendered}`)}${cwd ? theme.fg("dim", `  (${cwd})`) : ""}`, 0, 0);
+			return new Text(`${theme.fg("toolTitle", `command: ${rendered}`)}${cwd ? theme.fg("dim", `  (${cwd})`) : ""}`, 0, 0);
 		},
 
 		renderResult(result, _options, theme) {
