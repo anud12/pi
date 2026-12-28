@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions } from "./agents.ts";
+import { embeddedAgents, type AgentConfig, type AgentPermission, effectivePermissions, isToolSelector } from "./agents.ts";
 
 /** Effective rules for an agent: its declared rules. */
 function agentRules(agent: AgentConfig): AgentPermission[] {
@@ -10,7 +10,7 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 // Loose mirror of AgentPermission for pattern matching; agent definitions
 // enforce the required selectors (path on every rule, tool on tool rules)
 // at validation time.
-type Rule = { kind: string; action: string; tool?: string; path?: string; command?: string; agent?: string; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
+type Rule = { kind: string; action: string; tool?: string | string[]; path?: string; command?: string | string[]; agent?: string | string[]; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
 interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
@@ -87,7 +87,13 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
     if (rule.command === undefined || !String(rule.command).trim()) return false;
   }
   for (const key of ["tool", "command", "agent"] as const) {
-    if (rule[key] !== undefined && (request[key] === undefined || !(key === "command" && rule.kind === "command" ? matchesCmd(request[key]!, rule[key]!) : matches(request[key]!, rule[key]!)))) return false;
+    if (rule[key] === undefined) continue;
+    if (request[key] === undefined) return false;
+    const patterns = Array.isArray(rule[key]) ? rule[key] : [rule[key]];
+    const ok = patterns.some((pattern) =>
+      typeof pattern === "string"
+      && (key === "command" && rule.kind === "command" ? matchesCmd(request[key]!, pattern) : matches(request[key]!, pattern)));
+    if (!ok) return false;
   }
   if (rule.path !== undefined) {
     if (request.path === undefined) return false;
@@ -120,7 +126,7 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     }
     if (typeof rule.path !== "string" || !(rule.path as string).trim()) throw new Error("Invalid agent permission");
     if (rule.kind === "command" && (typeof rule.command !== "string" || !(rule.command as string).trim())) throw new Error("Invalid agent permission");
-    if (rule.kind === "tool" && (typeof rule.tool !== "string" || !(rule.tool as string).trim())) throw new Error("Invalid agent permission");
+    if (rule.kind === "tool" && !isToolSelector(rule.tool)) throw new Error("Invalid agent permission");
     if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
     const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
@@ -128,6 +134,10 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
       if (!(key in rule)) continue;
       if (key === "api") {
         if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value: unknown) => typeof value !== "string" || !value.trim())) throw new Error("Invalid agent permission selector");
+        continue;
+      }
+      if (key === "tool") {
+        if (!isToolSelector(rule[key])) throw new Error("Invalid agent permission selector");
         continue;
       }
       if (typeof rule[key] !== "string" || !(rule[key] as string).trim()) throw new Error("Invalid agent permission selector");

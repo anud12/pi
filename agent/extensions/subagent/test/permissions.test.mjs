@@ -38,8 +38,10 @@ const denied = (result) => assert.equal(result?.block, true);
 test("embedded principals use built-in rules and ignore serialized project rules", async (t) => {
   const f = await fixture(t);
   process.env.PI_PERMISSION_AGENT = "blank";
-  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", action: "deny" }, { kind: "subagent", agent: "*", action: "deny" }]);
-  allowed(await f.hooks.tool_call(tool("bash", { command: "echo ok" }), f.ctx));
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", tool: "command", command: "**", path: "/**", action: "deny" }, { kind: "subagent", agent: "*", action: "deny" }]);
+  // The built-in reference blank.yaml allows the command tool and itself;
+  // the serialized project rules above must be ignored for embedded principals.
+  allowed(await f.hooks.tool_call(tool("command", { command: "echo", args: ["ok"], cwd: "." }), f.ctx));
   allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
   f.select(embeddedAgents().find((agent) => agent.name === "blank"));
   allowed(await f.hooks.tool_call(tool("subagent", { agent: "blank" }), f.ctx));
@@ -94,7 +96,7 @@ test("child project permissions are validated, default deny, and never load repo
 
 test("ask, user bash and malformed input fail safely", async (t) => {
   const f = await fixture(t);
-  f.select(project([{ kind: "command", action: "ask" }, { kind: "subagent", agent: "*", action: "allow" }]));
+  f.select(project([{ kind: "command", tool: "user_bash", command: "echo *", path: "./**", action: "ask" }, { kind: "subagent", agent: "*", action: "allow" }]));
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, f.ctx)).result.exitCode, 1);
   allowed(await f.hooks.user_bash({ command: "echo x" }, { ...f.ctx, hasUI: true, ui: { confirm: async () => true } }));
   assert.equal((await f.hooks.user_bash({ command: "echo x" }, { ...f.ctx, hasUI: true, ui: {} })).result.exitCode, 1);

@@ -55,7 +55,7 @@ async function sectionAs(principal, cwd) {
 	}
 }
 
-test("the default agent's wildcard rule is expanded into concrete delegatable names", async () => {
+test("a wildcard subagent rule is expanded into concrete delegatable names", async (t) => {
 	const root = mkdtempSync(path.join(tmpdir(), "available-agents-project-"));
 	writeFileSync(path.join(root, ".pi_agent.yaml"), [
 		"name: root-helper",
@@ -65,9 +65,21 @@ test("the default agent's wildcard rule is expanded into concrete delegatable na
 	].join("\n"));
 	after(() => rmSync(root, { recursive: true, force: true }));
 
-	// blank (the default) allows every agent via { agent: "*" }; each
-	// discovered name must be decided and listed individually.
-	const text = await sectionAs(undefined, root);
+	// A principal whose rules allow every agent via { agent: "*" }; each
+	// discovered name must be decided and listed individually. The rules are
+	// serialized (child-principal path) so this test does not depend on the
+	// contents of the reference blank.yaml.
+	const previousAgent = process.env.PI_PERMISSION_AGENT;
+	const previousPerms = process.env.PI_PERMISSION_AGENT_PERMISSIONS;
+	process.env.PI_PERMISSION_AGENT = "root-helper";
+	process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "subagent", agent: "*", path: "/**", action: "allow" }]);
+	t.after(() => {
+		if (previousAgent === undefined) delete process.env.PI_PERMISSION_AGENT;
+		else process.env.PI_PERMISSION_AGENT = previousAgent;
+		if (previousPerms === undefined) delete process.env.PI_PERMISSION_AGENT_PERMISSIONS;
+		else process.env.PI_PERMISSION_AGENT_PERMISSIONS = previousPerms;
+	});
+	const text = await sectionAs("root-helper", root);
 	assert.ok(text, "section is set");
 	assert.match(text, /- blank \(user\): General-purpose blank agent — delegatable/);
 	assert.match(text, /- project-inspect \(user\)/);

@@ -70,22 +70,31 @@ test("embedded agent files hold exactly one agent", () => {
 });
 
 test("blank permits all action kinds", async () => {
-  const blank = (await discoverAgents(".", "user")).agents.find((agent) => agent.name === "blank");
-  assert.deepEqual(blank.permissions, [
-    { kind: "tool", tool: "read", path: "/**", action: "allow" },
-    { kind: "tool", tool: "write", path: "/**", action: "allow" },
-    { kind: "tool", tool: "edit", path: "/**", action: "allow" },
-    { kind: "tool", tool: "ls", path: "/**", action: "allow" },
-    { kind: "tool", tool: "find", path: "/**", action: "allow" },
-    { kind: "tool", tool: "grep", path: "/**", action: "allow" },
-    { kind: "tool", tool: "codemode", action: "allow" },
-    { kind: "tool", tool: "browser", action: "allow" },
-    { kind: "command", tool: "bash", command: "**", action: "allow" },
-    { kind: "command", tool: "powershell", command: "**", action: "allow" },
-    { kind: "command", tool: "user_bash", command: "**", action: "allow" },
-    { kind: "subagent", agent: "*", action: "allow" },
-    { kind: "mcp", name: "example", action: "allow", options: { command: "python", args: ["server.py"] } },
-  ]);
+  // Fixture, not the live blank.yaml: this test asserts the engine accepts
+  // every action kind, so editing the reference agent must not break it.
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-agents-kinds-"));
+  try {
+    writeFileSync(path.join(dir, "blank.yaml"), [
+      "description: d",
+      "systemPrompt: p",
+      "permissions:",
+      "  - { kind: tool, tool: read, path: \"/**\", action: allow }",
+      "  - { kind: tool, tool: [\"write\", \"ls\"], path: \"/**\", action: allow }",
+      "  - { kind: command, tool: command, command: \"**\", path: \"/**\", action: allow }",
+      "  - { kind: subagent, agent: \"blank\", action: allow }",
+      "  - { kind: mcp, name: example, action: allow, options: { command: python, args: [server.py] } }",
+    ].join("\n"), "utf8");
+    const blank = loadEmbeddedAgents(dir)[0];
+    assert.deepEqual(blank.permissions, [
+      { kind: "tool", tool: "read", path: "/**", action: "allow" },
+      { kind: "tool", tool: ["write", "ls"], path: "/**", action: "allow" },
+      { kind: "command", tool: "command", command: "**", path: "/**", action: "allow" },
+      { kind: "subagent", agent: "blank", action: "allow" },
+      { kind: "mcp", name: "example", action: "allow", options: { command: "python", args: ["server.py"] } },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a yaml file may hold several agents separated by --- documents", () => {

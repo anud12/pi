@@ -12,8 +12,9 @@ description: General-purpose blank agent
 model: local/192.168.1.10  # "provider/id" from agent/models.json
 
 # Permission rules derive the agent's tool set. Kinds:
-#   tool     -> a path glob plus the tool it grants (capability tools such as
-#               codemode/browser take no path argument, so no path rule)
+#   tool     -> a path glob plus the tool it grants (a name or a list of
+#               names; capability tools such as codemode/browser take no path
+#               argument, so no path rule)
 #   command  -> a command glob, path AND command REQUIRED; an agent with no
 #              command rules runs nothing (default deny); an explicit "**"
 #              selector allows all commands

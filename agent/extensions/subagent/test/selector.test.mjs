@@ -74,7 +74,9 @@ test("blank is selected initially and restores tools after selecting another age
   await h.hooks.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.selected_agent, /inspection agent/);
   await h.commands.agent("blank", h.ctx);
-  assert.deepEqual(h.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
+  // Mirrors the reference blank.yaml: file tools, capability tools, the
+  // command tool, and delegation to itself.
+  assert.deepEqual(h.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "command", "subagent"]);
   const next = { systemPromptOptions: { sections: {} } };
   await h.hooks.before_agent_start(next);
   assert.match(next.systemPromptOptions.sections.selected_agent, /General-purpose assistant/);
@@ -103,7 +105,8 @@ test("reload restores the selected agent and original tools", async () => {
   await after.hooks.session_start({ reason: "reload" }, after.ctx);
   assert.equal(after.getSelected().name, "fixture-worker");
   await after.commands.agent("blank", after.ctx);
-  assert.deepEqual(after.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "bash", "powershell", "user_bash", "subagent"]);
+  // Mirrors the reference blank.yaml (see the selector test above).
+  assert.deepEqual(after.getTools(), ["read", "write", "edit", "ls", "find", "grep", "codemode", "browser", "command", "subagent"]);
 });
 
 test("resume restores the recorded agent of the session", async () => {
