@@ -15,7 +15,7 @@
               "resize": { "maxWidth": 1568, "maxHeight": 1568, "maxBytes": 524288, "jpegQuality": 75 }
             }
           },
-          "contextWindow": 320000,
+          "contextWindow": 500000,
           "maxTokens": 16384,
           "reasoning": true,
           "thinkingLevelMap": {

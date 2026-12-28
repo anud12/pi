@@ -17,5 +17,6 @@
   "images": {
     "blockImages": false
   },
-  "hideThinkingBlock": false
+  "hideThinkingBlock": true,
+  "theme": "system"
 }
