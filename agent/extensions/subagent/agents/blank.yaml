@@ -14,9 +14,9 @@ model: local/192.168.1.10  # "provider/id" from agent/models.json
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (capability tools such as
 #               codemode/browser take no path argument, so no path rule)
-#   command  -> a command glob, path AND command REQUIRED; for the shell-free
-#              "command" tool the selector must NAME the command (a pure
-#              wildcard like "**" matches nothing — default deny)
+#   command  -> a command glob, path AND command REQUIRED; an agent with no
+#              command rules runs nothing (default deny); an explicit "**"
+#              selector allows all commands
 #   subagent -> delegation; may add `path` to scope and `maxConcurrent` to limit
 # Actions: allow | ask | deny. Later rules refine earlier ones.
 permissions:
@@ -31,7 +31,7 @@ permissions:
   # capability tools (no path argument; path rules cannot match them)
   - { kind: tool, tool: codemode, action: allow }
   - { kind: tool, tool: browser,  action: allow }
-  # command execution (default deny: name each command; "**" matches nothing)
+  # command execution (no command rules = default deny; "**" allows all)
   - { kind: command, tool: command, command: "ls*", path: "/**", action: allow }
   - { kind: command, tool: command, command: "git *", path: "/**", action: allow }
   - { kind: command, tool: user_bash,  command: "**", path: "/**", action: allow }

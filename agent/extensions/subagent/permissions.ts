@@ -79,13 +79,12 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
     else return false;
   }
   // A command rule must declare its path and the command it covers:
-  // without either it would match any cwd / any command. For the shell-free
-  // "command" tool a pure-wildcard selector ("**") names nothing: everything
-  // is denied by default unless a rule explicitly names the command.
+  // without either it would match any cwd / any command. Default deny comes
+  // from having no command rules at all; an explicit "**" selector is the
+  // author allowing everything and matches everything.
   if (rule.kind === "command") {
     if (rule.path === undefined || !String(rule.path).trim()) return false;
     if (rule.command === undefined || !String(rule.command).trim()) return false;
-    if (rule.tool === "command" && /^\*+$/.test(rule.command.trim())) return false;
   }
   for (const key of ["tool", "command", "agent"] as const) {
     if (rule[key] !== undefined && (request[key] === undefined || !(key === "command" && rule.kind === "command" ? matchesCmd(request[key]!, rule[key]!) : matches(request[key]!, rule[key]!)))) return false;
