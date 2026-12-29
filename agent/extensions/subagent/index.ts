@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CONFIG_DIR_NAME, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
@@ -43,6 +43,20 @@ function autoExpand(): boolean {
 /** Whether each child process gets a persisted session (its id can then be inspected or resumed later). */
 function persistSessions(): boolean {
 	return readSettings().persistSessions !== false;
+}
+
+/** Mirror Pi's own hideThinkingBlock setting (global, then project override) for the nested chat. */
+function hideThinkingBlocks(): boolean {
+	let hidden = false;
+	try {
+		const global = JSON.parse(fs.readFileSync(path.join(getAgentDir(), "settings.json"), "utf8"));
+		if (typeof global.hideThinkingBlock === "boolean") hidden = global.hideThinkingBlock;
+	} catch { /* defaults to visible */ }
+	try {
+		const project = JSON.parse(fs.readFileSync(path.join(process.cwd(), CONFIG_DIR_NAME, "settings.json"), "utf8"));
+		if (typeof project.hideThinkingBlock === "boolean") hidden = project.hideThinkingBlock;
+	} catch { /* no project override */ }
+	return hidden;
 }
 
 const TaskItem = Type.Object({
@@ -534,7 +548,7 @@ export default function (pi: ExtensionAPI) {
 				for (const msg of r.messages) {
 					if (msg.role === "assistant") {
 						const assistant = msg as AssistantMessage;
-						chat.push(new AssistantMessageComponent(assistant, true, mdTheme, undefined, CHAT_PAD));
+						chat.push(new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD));
 						for (const part of assistant.content) {
 							if (part.type === "toolCall") {
 								chat.push(
