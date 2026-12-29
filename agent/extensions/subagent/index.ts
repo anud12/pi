@@ -577,25 +577,41 @@ export default function (pi: ExtensionAPI) {
 								.join("\n")
 								.split("\n")
 								.filter((line) => line.trim());
-							const preview = lines
-								.slice(0, 2)
-								.map((line) => (line.length > 100 ? `${line.slice(0, 97)}...` : line))
-								.join(" · ");
-							const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
-							box.addChild(
-								new Text(
-									theme.fg(result.isError ? "error" : "muted", `${result.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
-									0,
-									0,
-								),
-							);
+							// A nested subagent result keeps its structure: show many more lines so
+							// the matryoshka stays readable; ordinary tools keep the compact preview.
+							const nested = result.toolName === "subagent";
+							const maxLines = nested ? 30 : 2;
+							const lineCap = nested ? 160 : 100;
+							const shown = lines.slice(0, maxLines);
+							const color = result.isError ? "error" : "muted";
+							const clip = (line: string) => (line.length > lineCap ? `${line.slice(0, lineCap - 3)}...` : line);
+							if (nested) {
+								shown.forEach((line, index) => {
+									const text = index === 0 ? `\u21a9 ${line}` : line;
+									box.addChild(new Text(theme.fg(color, clip(text)), 0, 0));
+								});
+							} else {
+								const preview = shown.map(clip).join(" \u00b7 ");
+								const extra = lines.length > shown.length ? ` (+${lines.length - shown.length} lines)` : "";
+								box.addChild(
+									new Text(
+										theme.fg(color, `${result.isError ? "\u2717" : "\u21a9"} ${preview || "(empty)"}${extra}`),
+										0,
+										0,
+									),
+								);
+							}
+							if (nested && lines.length > maxLines) {
+								box.addChild(new Text(theme.fg("muted", `(+${lines.length - maxLines} more lines)`), 0, 0));
+							}
 						}
 						chat.push(new Spacer(1), box);
 					}
 				}
 				return chat;
 			};
-						const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
+
+			const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
 				const toShow = limit ? items.slice(-limit) : items;
 				const skipped = limit && items.length > limit ? items.length - limit : 0;
 				let text = "";
