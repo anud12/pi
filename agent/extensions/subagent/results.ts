@@ -44,6 +44,8 @@ export function formatToolCall(
 	toolName: string,
 	args: Record<string, unknown>,
 	themeFg: (color: any, text: string) => string,
+	/** Show the full preview instead of the compact ~60-character one. */
+	full = false,
 ): string {
 	const shortenPath = (p: string) => {
 		const home = os.homedir();
@@ -53,7 +55,7 @@ export function formatToolCall(
 	switch (toolName) {
 		case "bash": {
 			const command = (args.command as string) || "...";
-			const preview = command.length > 60 ? `${command.slice(0, 60)}...` : command;
+			const preview = !full && command.length > 60 ? `${command.slice(0, 60)}...` : command;
 			return themeFg("muted", "$ ") + themeFg("toolOutput", preview);
 		}
 		case "read": {
@@ -105,7 +107,7 @@ export function formatToolCall(
 			const rendered = steps
 				.map((s) => [s.command ?? "", ...(Array.isArray(s.args) ? s.args : [])].filter((x) => x !== "").join(" "))
 				.join("  |  ");
-			const preview = rendered.length > 60 ? `${rendered.slice(0, 57)}...` : rendered;
+			const preview = !full && rendered.length > 60 ? `${rendered.slice(0, 57)}...` : rendered;
 			return themeFg("muted", "command ") + themeFg("toolOutput", preview) + (a.cwd ? themeFg("dim", ` (${a.cwd})`) : "");
 		}
 		case "browser": {
@@ -120,7 +122,7 @@ export function formatToolCall(
 		}
 		default: {
 			const argsStr = JSON.stringify(args);
-			const preview = argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;
+			const preview = !full && argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;
 			return themeFg("accent", toolName) + themeFg("dim", ` ${preview}`);
 		}
 	}
@@ -155,6 +157,16 @@ export interface SingleResult {
 	step?: number;
 	/** OS pid of the spawned pi process, when available. */
 	pid?: number;
+	/** Session id of the spawned pi process, once known (via get_state). */
+	sessionId?: string;
+	/** Session file path, when the child session is persisted. */
+	sessionFile?: string;
+}
+
+/** Display line describing the child's session, e.g. "session <id>" or "session <id>\nfile <path>". */
+export function formatSessionInfo(result: SingleResult): string | undefined {
+	if (!result.sessionId) return undefined;
+	return result.sessionFile ? `session ${result.sessionId}\nfile ${result.sessionFile}` : `session ${result.sessionId}`;
 }
 
 export interface SubagentDetails {

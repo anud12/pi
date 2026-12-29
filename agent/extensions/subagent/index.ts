@@ -17,7 +17,7 @@ import { registerAgentSelector } from "./selector.ts";
 import { parseModelSpec } from "./model-spec.ts";
 import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { mapWithAgentLimits } from "./concurrency.ts";
-import { formatUsageStats, formatToolCall, getFinalOutput, isFailedResult, getFailureSummary, getResultOutput, truncateParallelOutput, truncateModelOutput, getDisplayItems, type UsageStats, type SingleResult, type SubagentDetails, type DisplayItem } from "./results.ts";
+import { formatUsageStats, formatToolCall, formatSessionInfo, getFinalOutput, isFailedResult, getFailureSummary, getResultOutput, truncateParallelOutput, truncateModelOutput, getDisplayItems, type UsageStats, type SingleResult, type SubagentDetails, type DisplayItem } from "./results.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -28,13 +28,21 @@ function describeAvailable(agents: AgentConfig[]): string {
 	return agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
 }
 
-function autoExpand(): boolean {
+function readSettings(): Record<string, unknown> {
 	try {
-		const settings = JSON.parse(fs.readFileSync(path.join(getAgentDir(), "extensions/subagent/settings.json"), "utf8"));
-		return settings.autoExpand === true;
+		return JSON.parse(fs.readFileSync(path.join(getAgentDir(), "extensions/subagent/settings.json"), "utf8"));
 	} catch {
-		return false;
+		return {};
 	}
+}
+
+function autoExpand(): boolean {
+	return readSettings().autoExpand === true;
+}
+
+/** Whether each child process gets a persisted session (its id can then be inspected or resumed later). */
+function persistSessions(): boolean {
+	return readSettings().persistSessions !== false;
 }
 
 const TaskItem = Type.Object({
@@ -79,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 		handler: async (ctx) => {
 			const running = listRunningSubagents();
 			if (!running.length) return ctx.ui.notify("No subagents are running", "info");
-			const labels = running.map((agent) => `${agent.id}: ${agent.agent} — ${agent.task.replace(/\s+/g, " ").slice(0, 100)}`);
+			const labels = running.map((agent) => `${agent.id}: ${agent.agent} — ${agent.task.replace(/\s+/g, " ").slice(0, 100)}${agent.sessionId ? ` (session ${agent.sessionId})` : ""}`);
 			const selected = await ctx.ui.select("Choose a subagent to steer", labels);
 			if (!selected) return;
 			const agent = running[labels.indexOf(selected)];
@@ -190,6 +198,10 @@ export default function (pi: ExtensionAPI) {
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
 				thinkingLevel: ctx.thinkingLevel,
 			};
+			// Persist each child session under a fresh id so it can be inspected or resumed later.
+			if (persistSessions()) {
+				dispatchDefaults.sessionId = `subagent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+			}
 			// This initial listing is deliberately code-free. Each task's exact cwd is
 			// authorized independently before any project package is imported.
 			const discovery = await discoverAgents(ctx.cwd, agentScope);
@@ -403,7 +415,8 @@ export default function (pi: ExtensionAPI) {
 						isFailedResult(r) && r.stopReason && r.stopReason !== "end"
 							? `${r.status} (${r.stopReason})`
 							: r.status;
-					return `### [${r.agent}] ${status}\n\n${output}`;
+					const sessionNote = r.sessionId ? ` (session ${r.sessionId})` : "";
+					return `### [${r.agent}] ${status}${sessionNote}\n\n${output}`;
 				});
 				return {
 					content: [
@@ -522,11 +535,13 @@ export default function (pi: ExtensionAPI) {
 						const preview = expanded ? item.text : item.text.split("\n").slice(0, 3).join("\n");
 						text += `${theme.fg("toolOutput", preview)}\n`;
 					} else {
-						text += `${theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme))}\n`;
+						text += `${theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), expanded)}\n`;
 					}
 				}
 				return text.trimEnd();
 			};
+
+			const sessionLine = (child: SingleResult): string | undefined => formatSessionInfo(child);
 
 			const resultIcon = (child: SingleResult): string => {
 				if (child.status === "pending" || child.status === "running") {
@@ -555,6 +570,10 @@ export default function (pi: ExtensionAPI) {
 					if (r.terminationSignal)
 						container.addChild(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
 					if (r.stderr.trim()) container.addChild(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
+					const sessionInfo = sessionLine(r);
+					if (sessionInfo)
+						for (const line of sessionInfo.split("\n"))
+							container.addChild(new Text(theme.fg("dim", line), 0, 0));
 					container.addChild(new Spacer(1));
 					container.addChild(new Text(theme.fg("muted", "─── Task ───"), 0, 0));
 					container.addChild(new Text(theme.fg("dim", r.task), 0, 0));
@@ -567,7 +586,7 @@ export default function (pi: ExtensionAPI) {
 							if (item.type === "toolCall") {
 								container.addChild(
 									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
 										0,
 										0,
 									),
@@ -589,6 +608,7 @@ export default function (pi: ExtensionAPI) {
 				let text = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}`;
 				if (isRunning) text += ` ${theme.fg("warning", `[${r.status}]`)}`;
 				else if (isError) text += ` ${theme.fg("error", `[${r.stopReason ?? r.status}]`)}`;
+				if (sessionLine(r)) text += `\n${theme.fg("dim", sessionLine(r)!)}`;
 				if (isError && r.errorMessage) text += `\n${theme.fg("error", `Error: ${r.errorMessage}`)}`;
 				else if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
 				else {
@@ -657,6 +677,10 @@ export default function (pi: ExtensionAPI) {
 							),
 						);
 						container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
+						const chainSessionInfo = sessionLine(r);
+						if (chainSessionInfo)
+							for (const line of chainSessionInfo.split("\n"))
+								container.addChild(new Text(theme.fg("dim", line), 0, 0));
 						if (isFailedResult(r) && r.errorMessage)
 							container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
 						if (r.terminationSignal)
@@ -669,7 +693,7 @@ export default function (pi: ExtensionAPI) {
 							if (item.type === "toolCall") {
 								container.addChild(
 									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
 										0,
 										0,
 									),
@@ -705,6 +729,7 @@ export default function (pi: ExtensionAPI) {
 					const rIcon = resultIcon(r);
 					const displayItems = getDisplayItems(r.messages);
 					text += `\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
+					if (sessionLine(r)) text += `\n${theme.fg("dim", sessionLine(r)!)}`;
 					if (displayItems.length === 0) {
 						const failed = isFailedResult(r);
 						const summary = failed ? getFailureSummary(r) : "(no output)";
@@ -752,6 +777,10 @@ export default function (pi: ExtensionAPI) {
 							new Text(`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ${rIcon}`, 0, 0),
 						);
 						container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
+						const taskSessionInfo = sessionLine(r);
+						if (taskSessionInfo)
+							for (const line of taskSessionInfo.split("\n"))
+								container.addChild(new Text(theme.fg("dim", line), 0, 0));
 						if (isFailedResult(r) && r.errorMessage)
 							container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
 						if (r.terminationSignal)
@@ -764,7 +793,7 @@ export default function (pi: ExtensionAPI) {
 							if (item.type === "toolCall") {
 								container.addChild(
 									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
 										0,
 										0,
 									),
@@ -796,6 +825,7 @@ export default function (pi: ExtensionAPI) {
 					const rIcon = resultIcon(r);
 					const displayItems = getDisplayItems(r.messages);
 					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
+					if (sessionLine(r)) text += `\n${theme.fg("dim", sessionLine(r)!)}`;
 					if (displayItems.length === 0) {
 						const failed = isFailedResult(r);
 						let summary = "(no output)";

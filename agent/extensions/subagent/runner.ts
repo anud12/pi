@@ -67,6 +67,10 @@ export interface RunningSubagent {
 	agent: string;
 	task: string;
 	steer: (message: string) => Promise<void>;
+	/** Session id of the child process, once known (via get_state). */
+	sessionId?: string;
+	/** Session file path, when the child session is persisted. */
+	sessionFile?: string;
 }
 const runningSubagents = new Map<number, RunningSubagent>();
 let nextRunningId = 0;
@@ -80,6 +84,8 @@ export interface DispatchDefaults {
 	thinkingLevel?: ThinkingLevel;
 	/** Persistent session file for the spawned process; omit for --no-session. */
 	sessionFile?: string;
+	/** New session id for the spawned process; persists the session under this id. */
+	sessionId?: string;
 }
 
 interface ProcessOutcome {
@@ -162,7 +168,10 @@ export async function runSingleAgent(
 		);
 	}
 
-	const args: string[] = ["--mode", "rpc", ...(dispatchDefaults.sessionFile ? ["--session", dispatchDefaults.sessionFile] : ["--no-session"])];
+	const args: string[] = ["--mode", "rpc"];
+	if (dispatchDefaults.sessionFile) args.push("--session", dispatchDefaults.sessionFile);
+	else if (dispatchDefaults.sessionId) args.push("--session-id", dispatchDefaults.sessionId);
+	else args.push("--no-session");
 	const inheritsDispatchConfig = !agent.model;
 	const configuredModel = agent.model ?? dispatchDefaults.model;
 	const modelSpec = parseModelSpec(configuredModel);
@@ -252,6 +261,19 @@ export async function runSingleAgent(
 						pending.delete(event.id);
 						if (event.success) request.resolve();
 						else request.reject(new Error(event.error || "RPC request failed"));
+					}
+					if (event.command === "get_state" && event.success) {
+						const data = event.data ?? {};
+						if (typeof data.sessionId === "string") {
+							currentResult.sessionId = data.sessionId;
+							const entry = runningSubagents.get(runningId);
+							if (entry) entry.sessionId = data.sessionId;
+							if (typeof data.sessionFile === "string") {
+								currentResult.sessionFile = data.sessionFile;
+								if (entry) entry.sessionFile = data.sessionFile;
+							}
+							emitUpdate();
+						}
 					}
 					if (event.command === "prompt" && event.success && event.data?.disposition === "handled") proc.stdin?.end();
 					return;
@@ -358,6 +380,8 @@ export async function runSingleAgent(
 				id: runningId, agent: agentName, task,
 				steer: (message) => send({ type: "steer", message }),
 			});
+			// Best effort: capture the child's session id before it starts working.
+			void send({ type: "get_state" }).catch(() => { /* the session id is informational */ });
 			void send({ type: "prompt", message: `Task: ${task}` }).catch((error) => {
 				currentResult.errorMessage = `Failed to start subagent: ${error.message}`;
 				currentResult.stopReason = "error";
