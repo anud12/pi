@@ -11,7 +11,17 @@ export type AgentPermission =
     * call whose requested capability is not listed does not match this rule.
     * Rules without api cover every capability of the tool.
     */
-   api?: string[] }
+   api?: string[];
+   /**
+    * Tool-kind only: URL globs the call's `url` argument — and, for the
+    * browser tool, each executed step's landed page URL — must match (a
+    * single glob or a list of globs, like path). Globs match the whole URL
+    * string: "*" does not span "/" (so a host-restricted pattern cannot be
+    * bypassed via a path segment), "**" does, and a pattern ending in
+    * "/<wildcard>" also matches the URL without the trailing path. A call
+    * without a `url` argument never matches a rule with allowedUrl.
+    */
+   allowedUrl?: string | string[] }
  | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string | string[]; command?: string; path: string | string[] }
  | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string;
    /** mcp.json-style server config (command or url plus options). */
@@ -324,7 +334,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
    if (!isSelectorList(rule.path)) return fail(`permissions[${i}] must specify a non-empty path or a list of paths`);
    if (rule.kind === "tool" && !isSelectorList(rule.tool)) return fail(`permissions[${i}] (kind tool) must specify the tool it covers (a name or a list of names)`);
    if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !SUBAGENT_SELECTOR_RE.test(rule.agent))) return fail(`permissions[${i}] (kind subagent) must declare the agent it covers (a name or *)`);
-   const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
+   const selectors = rule.kind === "tool" ? ["tool", "path", "api", "allowedUrl"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
    for (const key of Object.keys(rule)) {
     if (!["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
    }
@@ -334,7 +344,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
      if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value) => typeof value !== "string" || !value.trim())) return fail(`permissions[${i}].api must be a non-empty array of non-empty strings`);
      continue;
     }
-    if (key === "tool" || key === "path") {
+    if (key === "tool" || key === "path" || key === "allowedUrl") {
      if (!isSelectorList(rule[key])) return fail(`permissions[${i}].${key} must be a non-empty string or a non-empty array of non-empty strings`);
      continue;
     }

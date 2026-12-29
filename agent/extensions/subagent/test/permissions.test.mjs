@@ -133,6 +133,80 @@ test("api-scoped tool rules cover only the listed capabilities", async (t) => {
   allowed(await f.hooks.tool_call(tool("browser", { actions: ["click"] }), f.ctx));
 });
 
+test("allowedUrl-scoped tool rules match the call's url argument", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  process.env.PI_PERMISSION_AGENT = "local-worker";
+  f.select(project([
+    { kind: "tool", tool: "browser", api: ["navigate", "view"], allowedUrl: "https://example.com/**", action: "allow" },
+  ]));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://example.com/docs/pi" }), f.ctx));
+  // A "/**" suffix also matches the URL without the trailing path.
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://example.com" }), f.ctx));
+  // A different host is denied.
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://evil.example.com/x" }), f.ctx));
+  // "*" does not span "/": a host-restricted pattern cannot be bypassed via a
+  // path segment.
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://evil.com/x.example.com/" }), f.ctx));
+  // A call without a url argument never matches an allowedUrl-scoped rule.
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["view"] }), f.ctx));
+  // A list of globs matches when any single glob matches.
+  f.select(project([
+    { kind: "tool", tool: "browser", api: ["navigate"], allowedUrl: ["https://a.example/**", "https://b.example/**"], action: "allow" },
+  ]));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://b.example/x" }), f.ctx));
+  denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://c.example/x" }), f.ctx));
+  // Rules without allowedUrl cover calls with or without a url argument.
+  f.select(project([{ kind: "tool", tool: "browser", action: "allow" }]));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://any.example/" }), f.ctx));
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["view"] }), f.ctx));
+  // The denial example includes the requested url.
+  f.select(project([]));
+  const reason = (await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://example.com/" }), f.ctx)).reason;
+  assert.ok(reason.includes(JSON.stringify({ kind: "tool", tool: "browser", api: ["navigate"], allowedUrl: "https://example.com/", path: f.cwd.replaceAll("\\", "/"), action: "allow" })), reason);
+});
+
+test("invalid allowedUrl selectors fail closed", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSION_AGENT = "local-worker";
+  // Serialized rules with a malformed allowedUrl (empty list, empty entries)
+  // reject the rule set.
+  for (const allowedUrl of [[], [""], [" "]]) {
+    process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "browser", path: "**", allowedUrl, action: "allow" }]);
+    denied(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://example.com/" }), f.ctx));
+  }
+  // A valid single-glob allowedUrl still works through the serialized path.
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "tool", tool: "browser", path: "**", allowedUrl: "https://example.com/**", action: "allow" }]);
+  allowed(await f.hooks.tool_call(tool("browser", { actions: ["navigate"], url: "https://example.com/x" }), f.ctx));
+  // allowedUrl is only a tool-kind selector: a command rule with it is invalid.
+  process.env.PI_PERMISSION_AGENT_PERMISSIONS = JSON.stringify([{ kind: "command", tool: "bash", command: "echo *", allowedUrl: "*", path: "/**", action: "allow" }]);
+  denied(await f.hooks.tool_call(tool("bash", { command: "echo ok" }), f.ctx));
+});
+
+test("landed page URLs are re-checked for browser steps", async (t) => {
+  const f = await fixture(t);
+  process.env.PI_PERMISSIONS_ROOT = f.root;
+  process.env.PI_PERMISSION_AGENT = "local-worker";
+  f.select(project([
+    { kind: "tool", tool: "browser", api: ["navigate", "view", "click"], allowedUrl: "https://example.com/**", action: "allow" },
+  ]));
+  const result = (steps) => ({ toolName: "browser", toolCallId: "1", input: {}, details: { steps } });
+  // A landed page inside the allowed scope passes untouched.
+  allowed(await f.hooks.tool_result(result([{ action: "navigate", url: "https://example.com/docs/pi" }]), f.ctx));
+  // A redirect or click-triggered navigation outside the scope flips the
+  // result into an error naming the landed URL.
+  const bad = await f.hooks.tool_result(result([{ action: "click", url: "https://evil.com/after-click" }]), f.ctx);
+  assert.equal(bad?.isError, true);
+  assert.match(bad.content[0].text, /https:\/\/evil\.com\/after-click/);
+  // A rule without allowedUrl does not restrict the landed page.
+  f.select(project([{ kind: "tool", tool: "browser", action: "allow" }]));
+  allowed(await f.hooks.tool_result(result([{ action: "navigate", url: "https://any.example/" }]), f.ctx));
+  // Steps without a url are skipped; other tools pass through.
+  f.select(project([]));
+  allowed(await f.hooks.tool_result(result([{ action: "view", title: "x" }]), f.ctx));
+  allowed(await f.hooks.tool_result({ toolName: "read", toolCallId: "2", input: {}, details: {} }, f.ctx));
+});
+
 test("invalid api selectors fail closed", async (t) => {
   const f = await fixture(t);
   process.env.PI_PERMISSION_AGENT = "local-worker";

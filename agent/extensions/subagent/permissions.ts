@@ -10,8 +10,8 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 // Loose mirror of AgentPermission for pattern matching; agent definitions
 // enforce the required selectors (path on every rule, tool on tool rules)
 // at validation time.
-type Rule = { kind: string; action: string; tool?: string | string[]; path?: string | string[]; command?: string | string[]; agent?: string | string[]; api?: string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
-interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string }
+type Rule = { kind: string; action: string; tool?: string | string[]; path?: string | string[]; command?: string | string[]; agent?: string | string[]; api?: string[]; allowedUrl?: string | string[]; maxConcurrent?: number; name?: string; options?: Record<string, unknown> };
+interface Request { kind: Rule["kind"]; tool?: string; path?: string; command?: string; agent?: string; api?: string; url?: string }
 
 // Patterns match the whole value. ** spans directories; * does not.
 function matches(value: string, pattern: string): boolean {
@@ -95,6 +95,16 @@ function matchesRule(rule: Rule, request: Request, root: string): boolean {
       && (key === "command" && rule.kind === "command" ? matchesCmd(request[key]!, pattern) : matches(request[key]!, pattern)));
     if (!ok) return false;
   }
+  // The allowedUrl selector (tool rules, e.g. the browser tool) matches the
+  // request's url like a path: "*" does not span "/" (so a host-restricted
+  // pattern cannot be bypassed via a path segment) and a "/<wildcard>" suffix
+  // also matches the URL without the trailing path.
+  if (rule.allowedUrl !== undefined) {
+    if (request.url === undefined) return false;
+    const patterns = Array.isArray(rule.allowedUrl) ? rule.allowedUrl : [rule.allowedUrl];
+    const ok = patterns.some((pattern) => typeof pattern === "string" && matchPath(request.url!, pattern));
+    if (!ok) return false;
+  }
   if (rule.path !== undefined) {
     if (request.path === undefined) return false;
     const req = normalizedPath(request.path, root);
@@ -133,7 +143,8 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
     if (rule.kind === "command" && (typeof rule.command !== "string" || !(rule.command as string).trim())) throw new Error("Invalid agent permission");
     if (rule.kind === "tool" && !isSelectorList(rule.tool)) throw new Error("Invalid agent permission");
     if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
-    const selectors = rule.kind === "tool" ? ["tool", "path", "api"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
+    if ("allowedUrl" in rule && !isSelectorList(rule.allowedUrl)) throw new Error("Invalid agent permission");
+    const selectors = rule.kind === "tool" ? ["tool", "path", "api", "allowedUrl"] : rule.kind === "command" ? ["tool", "command", "path"] : ["agent", "path"];
     if (Object.keys(rule).some((key) => !["kind", "action", ...selectors, ...(rule.kind === "subagent" ? ["maxConcurrent"] : [])].includes(key))) throw new Error("Invalid agent permission selector");
     for (const key of selectors) {
       if (!(key in rule)) continue;
@@ -141,7 +152,7 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
         if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value: unknown) => typeof value !== "string" || !value.trim())) throw new Error("Invalid agent permission selector");
         continue;
       }
-      if (key === "tool" || key === "path") {
+      if (key === "tool" || key === "path" || key === "allowedUrl") {
         if (!isSelectorList(rule[key])) throw new Error("Invalid agent permission selector");
         continue;
       }
@@ -239,11 +250,14 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       // A call without a path argument is scoped by the working directory.
       const resolved = path.resolve(ctx.cwd, typeof value === "string" ? value : ".");
       // Tools with an actions/capability array (such as browser) check each
-      // requested capability against api-scoped rules.
+      // requested capability against api-scoped rules. A url argument (such
+      // as the browser's navigate target) is matched against allowedUrl
+      // selectors; see the tool_result handler for the landed-page re-check.
       const apis = Array.isArray(input.actions) ? input.actions.filter((entry): entry is string => typeof entry === "string") : [];
+      const url = typeof input.url === "string" ? input.url : undefined;
       requests = apis.length
-        ? apis.map((api) => ({ kind: "tool" as const, tool: event.toolName, api, path: resolved }))
-        : [{ kind: "tool", tool: event.toolName, path: resolved }];
+        ? apis.map((api) => ({ kind: "tool" as const, tool: event.toolName, api, url, path: resolved }))
+        : [{ kind: "tool", tool: event.toolName, url, path: resolved }];
     }
     for (const request of requests) if (!await permitted(request, root, ctx)) {
       // An mcp tool call is suggested as the server's permission rule.
@@ -255,6 +269,7 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
         if (request.kind === "subagent") example.agent = request.agent ?? "";
         else if (request.tool) example.tool = request.tool;
         if (request.api !== undefined) example.api = [request.api];
+        if (request.url !== undefined) example.allowedUrl = request.url;
         if (request.kind === "command") example.command = request.command ?? "";
         else if (request.path !== undefined) example.path = request.path.replaceAll("\\", "/");
         example.action = "allow";
@@ -265,6 +280,30 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
       return { block: true, reason: `Permission denied (${request.kind}): ${request.agent ?? request.tool}. Policy root: ${root}. To allow this request, add a rule such as ${JSON.stringify(example)} to the agent's permissions declaration. Check for overriding rules, an invalid declaration, or an unanswered approval. Review the rule before adding it.${warning} See subagent/PERMISSIONS.md.` };
     }
   });
+  // The browser's requested URL passes the tool_call gate, but the page that
+  // actually lands (redirects, click/type-triggered navigations) may differ.
+  // Re-check every executed step's landed URL against the allowedUrl rules;
+  // the first step outside an allowed scope flips the result into an error.
+  pi.on("tool_result", async (event, ctx) => {
+    if (event.toolName !== "browser") return;
+    const details = event.details && typeof event.details === "object" && !Array.isArray(event.details) ? event.details as Record<string, unknown> : {};
+    const steps = Array.isArray(details.steps) ? details.steps : [];
+    if (!steps.length) return;
+    const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
+    const landed = path.resolve(ctx.cwd);
+    for (const step of steps) {
+      const s = step && typeof step === "object" ? step as Record<string, unknown> : {};
+      if (typeof s.url !== "string") continue;
+      const api = typeof s.action === "string" ? s.action : undefined;
+      if (await permitted({ kind: "tool", tool: "browser", api, url: s.url, path: landed }, root, ctx)) continue;
+      return {
+        content: [{ type: "text", text: `Permission denied (tool): browser ${api ?? "step"} landed on ${s.url}, outside the allowedUrl rules. Policy root: ${root}. Review the agent's permissions declaration (subagent/PERMISSIONS.md) before navigating there.` }],
+        details,
+        isError: true,
+      };
+    }
+  });
+
   pi.on("user_bash", async (event, ctx) => {
     const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
     if (!await permitted({ kind: "command", tool: "user_bash", command: event.command, path: path.resolve(ctx.cwd) }, root, ctx)) {
