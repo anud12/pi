@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { AssistantMessageComponent, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Container, Spacer, Text } from "@earendil-works/pi-tui";
+import { type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
@@ -529,21 +529,20 @@ export default function (pi: ExtensionAPI) {
 			// matryoshka-style — a user bubble for the task plus the conversation it
 			// produced, using the same components as the main transcript.
 			const CHAT_PAD = 2;
-			const buildChat = (r: SingleResult): Container => {
-				const chat = new Container();
-				chat.addChild(new UserMessageComponent(r.task, mdTheme, CHAT_PAD));
+			const buildChat = (r: SingleResult): Component[] => {
+				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
 				for (const msg of r.messages) {
 					if (msg.role === "assistant") {
 						const assistant = msg as AssistantMessage;
-						chat.addChild(new AssistantMessageComponent(assistant, true, mdTheme, undefined, CHAT_PAD));
+						chat.push(new AssistantMessageComponent(assistant, true, mdTheme, undefined, CHAT_PAD));
 						for (const part of assistant.content) {
 							if (part.type === "toolCall") {
-								chat.addChild(
+								chat.push(
 									new Text(
 										theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
 										CHAT_PAD,
 										0,
-									),
+								),
 								);
 							}
 						}
@@ -561,7 +560,7 @@ export default function (pi: ExtensionAPI) {
 							.map((line) => (line.length > 100 ? `${line.slice(0, 97)}...` : line))
 							.join(" · ");
 						const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
-						chat.addChild(
+						chat.push(
 							new Text(
 								theme.fg(tool.isError ? "error" : "muted", `${tool.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
 								CHAT_PAD,
