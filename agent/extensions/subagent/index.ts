@@ -619,6 +619,8 @@ export default function (pi: ExtensionAPI) {
 							if (nested && lines.length > maxLines) {
 								box.addChild(new Text(theme.fg("muted", `(+${lines.length - maxLines} more lines)`), 0, 0));
 							}
+						} else {
+							box.addChild(new Text(theme.fg("muted", "\u23f3 (waiting for result...)"), 0, 0));
 						}
 						chat.push(new Spacer(1), box);
 					}
