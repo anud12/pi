@@ -232,7 +232,12 @@ export default function (pi: ExtensionAPI) {
 						if (results?.length && Date.now() - lastProgressAt >= 250) {
 							lastProgressAt = Date.now();
 							try {
-								process.stdout.write(`${JSON.stringify({ type: "subagent_progress", results })}\n`);
+								// RPC mode redirects process.stdout to stderr; write directly
+								// to fd 1 so the parent's runner sees the protocol line. Only
+								// forward when this process is itself a delegated child.
+								if (process.env.PI_PERMISSION_AGENT) {
+									fs.writeSync(1, `${JSON.stringify({ type: "subagent_progress", results })}\n`);
+								}
 							} catch { /* best effort */ }
 						}
 						onUpdate?.(partial);
