@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, CONFIG_DIR_NAME, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CONFIG_DIR_NAME, DynamicBorder, type ExtensionAPI, getAgentDir, getMarkdownTheme, type ThemeColor, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
@@ -540,26 +540,33 @@ export default function (pi: ExtensionAPI) {
 			const mdTheme = getMarkdownTheme();
 
 			// Nested-chat rendering: the child's transcript inside the result box,
-			// matryoshka-style — a user bubble for the task plus the conversation it
-			// produced, using the same components as the main transcript.
+			// matryoshka-style — every message in its own block, like the main
+			// transcript's message components: a user bubble for the task, a rounded
+			// block per assistant turn (text plus its tool calls), and a block per
+			// tool result.
 			const CHAT_PAD = 2;
+			const messageBlock = (colorKey: ThemeColor, children: Component[]): Component[] => {
+				const borderColor = (str: string) => theme.fg(colorKey, str);
+				return [new Spacer(1), new DynamicBorder(borderColor), ...children, new DynamicBorder(borderColor)];
+			};
 			const buildChat = (r: SingleResult): Component[] => {
 				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
 				for (const msg of r.messages) {
 					if (msg.role === "assistant") {
 						const assistant = msg as AssistantMessage;
-						chat.push(new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD));
+						const inner: Component[] = [new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD)];
 						for (const part of assistant.content) {
 							if (part.type === "toolCall") {
-								chat.push(
+								inner.push(
 									new Text(
 										theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
 										CHAT_PAD,
 										0,
-								),
+									),
 								);
 							}
 						}
+						chat.push(...messageBlock("accent", inner));
 					} else if (msg.role === "toolResult") {
 						const tool = msg as ToolResultMessage;
 						const lines = tool.content
@@ -575,11 +582,13 @@ export default function (pi: ExtensionAPI) {
 							.join(" · ");
 						const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
 						chat.push(
-							new Text(
-								theme.fg(tool.isError ? "error" : "muted", `${tool.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
-								CHAT_PAD,
-								0,
-							),
+							...messageBlock(tool.isError ? "error" : "dim", [
+								new Text(
+									theme.fg(tool.isError ? "error" : "muted", `${tool.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
+									CHAT_PAD,
+									0,
+								),
+							]),
 						);
 					}
 				}

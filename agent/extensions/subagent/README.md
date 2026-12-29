@@ -19,7 +19,7 @@ While a subagent is running, press **Ctrl+Alt+G** to select a running task and s
 
 ## Nested-chat rendering
 
-The expanded view (Ctrl+O, or always via `autoExpand`) renders each subagent's transcript as a chat inside the result box — matryoshka-style, using the same components as the main transcript: the task appears as a user bubble, assistant turns render as markdown, tool calls appear as `→` lines (a nested `subagent` call shows as `subagent <agent> <task>`), and tool results as compact `↩` previews (first two lines, errors in red). Thinking blocks follow Pi's own `hideThinkingBlock` setting (global, then project `.pi/settings.json` override). The collapsed view keeps the compact last-items preview.
+The expanded view (Ctrl+O, or always via `autoExpand`) renders each subagent's transcript as a chat inside the result box — matryoshka-style, with **every message in its own block**: the task is a filled user bubble, each assistant turn is a rounded `DynamicBorder` block (accent border) containing its markdown text and `→` tool-call lines, and each tool result is its own block (dim border, red on error) with a compact preview (first two lines). A nested `subagent` call shows as `subagent <agent> <task>`. Thinking blocks follow Pi's own `hideThinkingBlock` setting (global, then project `.pi/settings.json` override). The collapsed view keeps the compact last-items preview.
 
 ## Session visibility
 
