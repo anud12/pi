@@ -14,6 +14,7 @@
  * a visible window (e.g. to solve captchas manually).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { Page } from "playwright";
 import { BrowserDriver } from "./driver.ts";
@@ -57,11 +58,19 @@ async function navigate(params: BrowserParameters) {
 		try {
 			await page.goto(params.url, { waitUntil: "domcontentloaded", timeout });
 		} catch (err) {
-			// On timeout the navigation may still commit; report where we are.
+			const message = err instanceof Error ? err.message : String(err);
 			const title = await page.title().catch(() => "");
+			// On timeout the navigation may still commit; report where we are.
+			if (err instanceof Error && err.name === "TimeoutError") {
+				return {
+					content: text(`navigate: ${message}\nCurrent URL: ${page.url()}\nTitle: ${title || "(none)"}`),
+					details: { action: "navigate", url: page.url(), title, timedOut: true },
+				};
+			}
+			// A genuine failure (DNS, refused, unsafe port, ...) stops the sequence.
 			return {
-				content: text(`navigate: ${err instanceof Error ? err.message : String(err)}\nCurrent URL: ${page.url()}\nTitle: ${title || "(none)"}`),
-				details: { action: "navigate", url: page.url(), title, timedOut: true },
+				content: text(`browser error: navigate: ${message}`),
+				details: { action: "navigate", url: page.url(), title, error: true },
 			};
 		}
 		const title = await page.title().catch(() => "");
@@ -224,6 +233,32 @@ export default function (pi: ExtensionAPI) {
 				if (step.details && (step.details as { error?: boolean }).error) break;
 			}
 			return { content, details: { steps } };
+		},
+
+		// Built-in convention: bold tool name first, then the key details.
+		// Collapsed shows the action flow plus the URL or click target; expanded
+		// dumps every argument as a "key: value" line.
+		renderCall(args, theme, context) {
+			const a = (args ?? {}) as Partial<BrowserParameters>;
+			const actions = Array.isArray(a.actions) ? a.actions.filter((entry): entry is Capability => typeof entry === "string") : [];
+			const title = theme.fg("toolTitle", theme.bold("browser"));
+			if (!context?.expanded) {
+				let text = `${title} ${theme.fg("accent", actions.length > 0 ? actions.join(" → ") : "...")}`;
+				const target = typeof a.url === "string" && a.url ? a.url
+					: typeof a.selector === "string" && a.selector ? a.selector
+						: typeof a.text === "string" && a.text ? JSON.stringify(a.text)
+							: typeof a.x === "number" && typeof a.y === "number" ? `(${a.x}, ${a.y})`
+								: undefined;
+				if (target) {
+					const preview = target.length > 60 ? `${target.slice(0, 57)}...` : target;
+					text += ` ${theme.fg("muted", preview)}`;
+				}
+				return new Text(text, 0, 0);
+			}
+			const lines = Object.entries(a)
+				.map(([key, value]) => `  ${key}: ${typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value))}`)
+				.join("\n");
+			return new Text(lines ? `${title}\n${theme.fg("muted", lines)}` : title, 0, 0);
 		},
 	});
 

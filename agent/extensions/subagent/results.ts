@@ -97,6 +97,27 @@ export function formatToolCall(
 				themeFg("dim", ` in ${shortenPath(rawPath)}`)
 			);
 		}
+		case "command": {
+			const a = args as { command?: string; args?: string[]; steps?: Array<{ command?: string; args?: string[] }>; cwd?: string };
+			const steps = Array.isArray(a.steps) && a.steps.length > 0
+				? a.steps
+				: [{ command: a.command ?? "", args: Array.isArray(a.args) ? a.args : [] }];
+			const rendered = steps
+				.map((s) => [s.command ?? "", ...(Array.isArray(s.args) ? s.args : [])].filter((x) => x !== "").join(" "))
+				.join("  |  ");
+			const preview = rendered.length > 60 ? `${rendered.slice(0, 57)}...` : rendered;
+			return themeFg("muted", "command ") + themeFg("toolOutput", preview) + (a.cwd ? themeFg("dim", ` (${a.cwd})`) : "");
+		}
+		case "browser": {
+			const a = args as { actions?: string[]; url?: string; selector?: string; text?: string };
+			const flow = Array.isArray(a.actions) && a.actions.length > 0 ? a.actions.join("→") : "...";
+			const target = a.url ?? a.selector ?? (typeof a.text === "string" && a.text ? JSON.stringify(a.text) : undefined);
+			return (
+				themeFg("muted", "browser ") +
+				themeFg("accent", flow) +
+				(target ? themeFg("dim", ` ${target}`) : "")
+			);
+		}
 		default: {
 			const argsStr = JSON.stringify(args);
 			const preview = argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;

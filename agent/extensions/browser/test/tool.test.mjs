@@ -91,3 +91,22 @@ test("the browser tool runs an ordered array of required capabilities", async (t
 
 	await hooks.session_shutdown({ reason: "quit" });
 });
+
+test("renderCall leads with the tool name and follows the built-in convention", () => {
+	const { tools } = harness();
+	const tool = tools.browser;
+	const theme = { fg: (_color, text) => text, bold: (text) => text };
+	// Text pads lines to the terminal width; trim for assertions.
+	const render = (args, context) => tool.renderCall(args, theme, context).render(200).map((line) => line.trimEnd()).join("\n").trim();
+	// Collapsed: bold name, action flow, then the URL or click target.
+	assert.equal(render({ actions: ["navigate", "view"], url: "https://example.com/" }, { expanded: false }),
+		"browser navigate → view https://example.com/");
+	assert.equal(render({ actions: ["click"], selector: "#submit" }, { expanded: false }),
+		"browser click #submit");
+	// Expanded: every argument as a "key: value" line under the name.
+	const expanded = render({ actions: ["navigate"], url: "https://example.com/", timeout: 5_000 }, { expanded: true });
+	assert.match(expanded, /^browser\n/);
+	assert.match(expanded, /actions: \[\n\s+"navigate"/);
+	assert.match(expanded, /url: https:\/\/example\.com\//);
+	assert.match(expanded, /timeout: 5000/);
+});

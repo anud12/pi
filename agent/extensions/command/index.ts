@@ -222,17 +222,28 @@ export default function (pi: ExtensionAPI) {
 
 		// Compact transcript rendering: one-line call, short result box — the
 		// default renderer would dump raw args JSON and the full multi-line
-		// result right above the prompt.
-		renderCall(args, theme) {
+		// result right above the prompt. Built-in convention: bold tool name
+		// first, then the rendered pipeline; expanded lists every step.
+		renderCall(args, theme, context) {
 			const a = (args ?? {}) as { command?: string; args?: string[]; steps?: Array<{ command?: string; args?: string[] }>; cwd?: string };
 			const steps = Array.isArray(a.steps) && a.steps.length > 0
 				? a.steps
 				: [{ command: a.command ?? "", args: Array.isArray(a.args) ? a.args : [] }];
-			const rendered = steps
-				.map((s) => [s.command ?? "", ...(s.args ?? [])].filter((x) => x !== "").join(" "))
-				.join("  |  ");
+			const renderStep = (step: { command?: string; args?: string[] }) =>
+				[step.command ?? "", ...(step.args ?? [])].filter((x) => x !== "").join(" ");
+			const title = theme.fg("toolTitle", theme.bold("command"));
 			const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : "";
-			return new Text(`${theme.fg("toolTitle", `command: ${rendered}`)}${cwd ? theme.fg("dim", `  (${cwd})`) : ""}`, 0, 0);
+			if (!context?.expanded) {
+				const rendered = steps.map(renderStep).join("  |  ");
+				const preview = rendered.length > 80 ? `${rendered.slice(0, 77)}...` : rendered;
+				return new Text(`${title} ${theme.fg("toolOutput", preview)}${cwd ? theme.fg("muted", ` (${cwd})`) : ""}`, 0, 0);
+			}
+			let text = title;
+			if (cwd) text += theme.fg("muted", `  cwd: ${cwd}`);
+			for (const [index, step] of steps.entries()) {
+				text += `\n  ${theme.fg("muted", `${index + 1}.`)} ${renderStep(step)}`;
+			}
+			return new Text(text, 0, 0);
 		},
 
 		renderResult(result, _options, theme) {
