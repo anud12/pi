@@ -116,6 +116,26 @@ export default function (pi: ExtensionAPI) {
 			const sections = event.systemPromptOptions.sections;
 			const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
 			const rules = principalRules(getSelectedAgent());
+			// Tell the model which commands the shell-free command tool may run for
+			// this agent: default deny, so list the allowed selectors ("**" means all).
+			if (pi.getActiveTools().includes("command")) {
+				const globs = new Set<string>();
+				let all = false;
+				for (const rule of rules) {
+					if (rule.kind !== "command" || rule.action === "deny") continue;
+					const tools = rule.tool === undefined ? ["command"] : Array.isArray(rule.tool) ? rule.tool : [rule.tool];
+					if (!tools.includes("command")) continue;
+					const glob = typeof rule.command === "string" ? rule.command.trim() : "";
+					if (!glob) continue;
+					if (/^\*+$/.test(glob)) all = true;
+					else globs.add(glob);
+				}
+				sections.available_commands = all
+					? 'command tool: any program may run (permission selector "**"). Pipelines pass steps=[{command, args}]; cwd is required.'
+					: globs.size
+						? `command tool: only these command selectors may run; anything else is denied: ${[...globs].join(", ")}. Pipelines pass steps=[{command, args}]; cwd is required.`
+						: "command tool: no commands are allowed for this agent yet (default deny). Pipelines pass steps=[{command, args}]; cwd is required.";
+			}
 			const discovery = await discoverAgents(ctx.cwd, "both");
 			// Only the agents the current principal may actually delegate to are
 			// listed; each name is decided individually, expanding "*" wildcards.
@@ -142,6 +162,7 @@ export default function (pi: ExtensionAPI) {
 			sections.available_agents = text;
 		} catch {
 			delete event.systemPromptOptions.sections.available_agents;
+			delete event.systemPromptOptions.sections.available_commands;
 		}
 	});
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
