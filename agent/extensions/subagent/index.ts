@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, CONFIG_DIR_NAME, DynamicBorder, type ExtensionAPI, getAgentDir, getMarkdownTheme, type ThemeColor, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, CONFIG_DIR_NAME, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Box, type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
@@ -540,62 +540,62 @@ export default function (pi: ExtensionAPI) {
 			const mdTheme = getMarkdownTheme();
 
 			// Nested-chat rendering: the child's transcript inside the result box,
-			// matryoshka-style — every message in its own block, like the main
-			// transcript's message components: a user bubble for the task, a rounded
-			// block per assistant turn (text plus its tool calls), and a block per
-			// tool result.
+			// matryoshka-style — every message rendered like its implicit counterpart
+			// in the main chat: a user bubble for the task, plain assistant markdown
+			// turns, and each tool call with its result in a background-colored box
+			// (toolPendingBg / toolSuccessBg / toolErrorBg), like the tool-execution
+			// components.
 			const CHAT_PAD = 2;
-			const messageBlock = (colorKey: ThemeColor, children: Component[]): Component[] => {
-				const borderColor = (str: string) => theme.fg(colorKey, str);
-				return [new Spacer(1), new DynamicBorder(borderColor), ...children, new DynamicBorder(borderColor)];
-			};
 			const buildChat = (r: SingleResult): Component[] => {
 				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
+				const resultsByCallId = new Map<string, ToolResultMessage>();
 				for (const msg of r.messages) {
-					if (msg.role === "assistant") {
-						const assistant = msg as AssistantMessage;
-						const inner: Component[] = [new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD)];
-						for (const part of assistant.content) {
-							if (part.type === "toolCall") {
-								inner.push(
-									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
-										CHAT_PAD,
-										0,
-									),
-								);
-							}
-						}
-						chat.push(...messageBlock("accent", inner));
-					} else if (msg.role === "toolResult") {
-						const tool = msg as ToolResultMessage;
-						const lines = tool.content
-							.filter((part) => part.type === "text")
-							.map((part) => (part as { text: string }).text.trim())
-							.filter(Boolean)
-							.join("\n")
-							.split("\n")
-							.filter((line) => line.trim());
-						const preview = lines
-							.slice(0, 2)
-							.map((line) => (line.length > 100 ? `${line.slice(0, 97)}...` : line))
-							.join(" · ");
-						const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
-						chat.push(
-							...messageBlock(tool.isError ? "error" : "dim", [
+					if (msg.role === "toolResult") resultsByCallId.set(msg.toolCallId, msg as ToolResultMessage);
+				}
+				for (const msg of r.messages) {
+					if (msg.role !== "assistant") continue;
+					const assistant = msg as AssistantMessage;
+					chat.push(new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD));
+					for (const part of assistant.content) {
+						if (part.type !== "toolCall") continue;
+						const result = resultsByCallId.get(part.id);
+						const bgFn = (text: string) =>
+							theme.bg(!result ? "toolPendingBg" : result.isError ? "toolErrorBg" : "toolSuccessBg", text);
+						const box = new Box(1, 0, bgFn);
+						box.addChild(
+							new Text(
+								theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
+								0,
+								0,
+							),
+						);
+						if (result) {
+							const lines = result.content
+								.filter((part) => part.type === "text")
+								.map((part) => (part as { text: string }).text.trim())
+								.filter(Boolean)
+								.join("\n")
+								.split("\n")
+								.filter((line) => line.trim());
+							const preview = lines
+								.slice(0, 2)
+								.map((line) => (line.length > 100 ? `${line.slice(0, 97)}...` : line))
+								.join(" · ");
+							const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
+							box.addChild(
 								new Text(
-									theme.fg(tool.isError ? "error" : "muted", `${tool.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
-									CHAT_PAD,
+									theme.fg(result.isError ? "error" : "muted", `${result.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
+									0,
 									0,
 								),
-							]),
-						);
+							);
+						}
+						chat.push(new Spacer(1), box);
 					}
 				}
 				return chat;
 			};
-
-			const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
+						const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
 				const toShow = limit ? items.slice(-limit) : items;
 				const skipped = limit && items.length > limit ? items.length - limit : 0;
 				let text = "";
