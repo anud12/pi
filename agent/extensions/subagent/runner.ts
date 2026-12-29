@@ -201,6 +201,11 @@ export async function runSingleAgent(
 		model,
 		step,
 	};
+	// The session is known before the child starts (we chose its id/file), so
+	// surface it in live updates from the first frame instead of waiting for
+	// the child's get_state response.
+	if (dispatchDefaults.sessionId) currentResult.sessionId = dispatchDefaults.sessionId;
+	if (dispatchDefaults.sessionFile) currentResult.sessionFile = dispatchDefaults.sessionFile;
 
 	const startedAt = Date.now();
 	const emitUpdate = () => {
