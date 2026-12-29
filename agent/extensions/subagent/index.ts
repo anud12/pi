@@ -23,6 +23,23 @@ const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 
+/** Task strings of a subagent tool call's arguments (single, parallel, or chain). */
+function subagentCallTasks(args: Record<string, unknown>): string[] {
+	const tasks: string[] = [];
+	if (typeof args.task === "string") tasks.push(args.task);
+	for (const key of ["tasks", "chain"] as const) {
+		const list = args[key];
+		if (Array.isArray(list)) {
+			for (const item of list) {
+				if (item && typeof item === "object" && typeof (item as { task?: unknown }).task === "string") {
+					tasks.push((item as { task: string }).task);
+				}
+			}
+		}
+	}
+	return tasks;
+}
+
 /** The available agent names. */
 function describeAvailable(agents: AgentConfig[]): string {
 	return agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
@@ -206,6 +223,21 @@ export default function (pi: ExtensionAPI) {
 		parameters: SubagentParams,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			// Forward nested progress to the parent (throttled) so its transcript can
+			// unfold live while nested subagent calls are still running.
+			let lastProgressAt = 0;
+			const onUpdateWithProgress: OnUpdateCallback | undefined = onUpdate
+				? (partial) => {
+						const results = partial.details?.results;
+						if (results?.length && Date.now() - lastProgressAt >= 250) {
+							lastProgressAt = Date.now();
+							try {
+								process.stdout.write(`${JSON.stringify({ type: "subagent_progress", results })}\n`);
+							} catch { /* best effort */ }
+						}
+						onUpdate?.(partial);
+					}
+				: undefined;
 			const agentScope: AgentScope = (params.agentScope as AgentScope | undefined) ?? "user";
 			const dispatchDefaults: DispatchDefaults = {
 				permissionsRoot: process.env.PI_PERMISSIONS_ROOT || ctx.cwd,
@@ -299,13 +331,13 @@ export default function (pi: ExtensionAPI) {
 					const taskWithContext = step.task.replace(/\{previous\}/g, previousOutput);
 
 					// Create update callback that includes all previous results
-					const chainUpdate: OnUpdateCallback | undefined = onUpdate
+					const chainUpdate: OnUpdateCallback | undefined = onUpdateWithProgress
 						? (partial) => {
 								// Combine completed results with current streaming result
 								const currentResult = partial.details?.results[0];
 								if (currentResult) {
 									const allResults = [...results, currentResult];
-									onUpdate({
+									onUpdateWithProgress?.({
 										content: partial.content,
 										details: makeDetails("chain")(allResults),
 									});
@@ -370,11 +402,11 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				const emitParallelUpdate = () => {
-					if (onUpdate) {
+					if (onUpdateWithProgress) {
 						const running = allResults.filter((result) => result.status === "running").length;
 						const pending = allResults.filter((result) => result.status === "pending").length;
 						const done = allResults.length - running - pending;
-						onUpdate({
+						onUpdateWithProgress?.({
 							content: [
 								{
 									type: "text",
@@ -451,7 +483,7 @@ export default function (pi: ExtensionAPI) {
 					params.task,
 					undefined,
 					signal,
-					onUpdate,
+					onUpdateWithProgress,
 					makeDetails("single"),
 				);
 				const isError = isFailedResult(result);
@@ -547,6 +579,16 @@ export default function (pi: ExtensionAPI) {
 			// components.
 			const CHAT_PAD = 2;
 			const MAX_NESTED_CHAT_DEPTH = 3;
+			// Render one nested child's header, its chat, and its usage line.
+			const renderNested = (child: SingleResult, depth: number): Component[] => {
+				const icon = isFailedResult(child) ? "✗" : child.status === "completed" ? "✓" : "⏳";
+				const out: Component[] = [new Spacer(1)];
+				out.push(new Text(theme.fg("muted", `─── ${child.agent} ${icon}${child.sessionId ? ` ${child.sessionId}` : ""} ───`), CHAT_PAD, 0));
+				out.push(...buildChat(child, depth + 1));
+				const childUsage = formatUsageStats(child.usage, child.model, child.elapsedMs);
+				if (childUsage) out.push(new Text(theme.fg("dim", childUsage), CHAT_PAD, 0));
+				return out;
+			};
 			const buildChat = (r: SingleResult, depth = 0): Component[] => {
 				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
 				const resultsByCallId = new Map<string, ToolResultMessage>();
@@ -566,17 +608,16 @@ export default function (pi: ExtensionAPI) {
 						);
 						const result = resultsByCallId.get(part.id);
 						const nestedResults = result?.toolName === "subagent" ? (result.details as SubagentDetails | undefined)?.results : undefined;
-						if (nestedResults && nestedResults.length > 0 && depth < MAX_NESTED_CHAT_DEPTH) {
-							// Recurse into the nested children's own chats: their details carry
-							// their full transcripts, so the matryoshka keeps unfolding.
+						const canRecurse = !!nestedResults && nestedResults.length > 0 && depth < MAX_NESTED_CHAT_DEPTH;
+						// Live: the child's own subagent call is still running; unfold the
+						// progress it forwards as it streams.
+						const liveChildren = !result && r.progress?.length
+							? r.progress.filter((entry) => subagentCallTasks(part.arguments).includes(entry.task))
+							: [];
+						if (canRecurse || liveChildren.length > 0) {
 							chat.push(new Spacer(1), callLine);
-							for (const child of nestedResults) {
-								const icon = isFailedResult(child) ? "✗" : child.status === "completed" ? "✓" : "⏳";
-								chat.push(new Spacer(1));
-								chat.push(new Text(theme.fg("muted", `─── ${child.agent} ${icon}${child.sessionId ? ` ${child.sessionId}` : ""} ───`), CHAT_PAD, 0));
-								chat.push(...buildChat(child, depth + 1));
-								const childUsage = formatUsageStats(child.usage, child.model, child.elapsedMs);
-								if (childUsage) chat.push(new Text(theme.fg("dim", childUsage), CHAT_PAD, 0));
+							for (const child of canRecurse ? nestedResults! : liveChildren) {
+								chat.push(...renderNested(child, depth));
 							}
 							continue;
 						}

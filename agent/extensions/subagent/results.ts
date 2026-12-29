@@ -174,6 +174,8 @@ export interface SingleResult {
 	sessionId?: string;
 	/** Session file path, when the child session is persisted. */
 	sessionFile?: string;
+	/** Latest live progress of the child's own subagent calls, forwarded by the child while they run. */
+	progress?: SingleResult[];
 }
 
 /** Display line describing the child's session, e.g. "session <id>" or "session <id>\nfile <path>". */

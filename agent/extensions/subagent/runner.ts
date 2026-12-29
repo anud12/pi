@@ -305,6 +305,11 @@ export async function runSingleAgent(
 					currentResult.messages.pop();
 					return;
 				}
+				if (event.type === "subagent_progress" && Array.isArray(event.results)) {
+					currentResult.progress = event.results as SingleResult[];
+					emitUpdate();
+					return;
+				}
 				if (event.type !== "message_end") return;
 				const eventMessage = event.message;
 				if (
