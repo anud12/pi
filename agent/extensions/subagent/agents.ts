@@ -22,7 +22,7 @@ export type AgentPermission =
     * without a `url` argument never matches a rule with allowedUrl.
     */
    allowedUrl?: string | string[] }
- | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string | string[]; command?: string; path: string | string[] }
+ | { kind: "command"; action: "allow" | "deny" | "ask"; tool?: string | string[]; command?: string | string[]; path: string | string[] }
  | { kind: "mcp"; action: "allow" | "deny" | "ask"; name: string;
    /** mcp.json-style server config (command or url plus options). */
    options: Record<string, unknown>;
@@ -195,11 +195,11 @@ export function loadEmbeddedAgents(dir: string): AgentConfig[] {
     const rule = agent.permissions[i] as Record<string, unknown> | null;
     if (!rule || typeof rule !== "object") throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): must be an object, got ${JSON.stringify(rule)}`);
     if (rule.kind === "command") {
-     if (typeof rule.path !== "string" || !(rule.path as string).trim()) {
-      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing a non-empty path — got ${JSON.stringify(rule)}. Every command rule must declare where it may run, e.g. path: "./**" (the policy root and below) or path: "/**" (anywhere).`);
+     if (!isSelectorList(rule.path)) {
+      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing a non-empty path (a glob or a list of globs) — got ${JSON.stringify(rule)}. Every command rule must declare where it may run, e.g. path: "./**" (the policy root and below) or path: "/**" (anywhere).`);
      }
-     if (typeof rule.command !== "string" || !(rule.command as string).trim()) {
-      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing the command it covers — got ${JSON.stringify(rule)}. Name the program explicitly, e.g. command: "git *" (a pure wildcard like "**" matches nothing — the command tool denies by default).`);
+     if (!isSelectorList(rule.command)) {
+      throw new Error(`Invalid permissions[${i}] in agent "${name}" (${file}): kind command rule is missing the command it covers (a glob or a list of globs) — got ${JSON.stringify(rule)}. Name the program explicitly, e.g. command: "git *" (a pure wildcard like "**" matches nothing — the command tool denies by default).`);
      }
     }
    }
@@ -325,7 +325,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
     const options = rule.options;
     if (typeof options !== "object" || options === null || Array.isArray(options)) return fail(`permissions[${i}].options must be an object`);
     if (typeof (options as Record<string, unknown>).command !== "string" && typeof (options as Record<string, unknown>).url !== "string") return fail(`mcp ${rule.name} needs a command or url`);
-    if ("path" in rule && (typeof rule.path !== "string" || !(rule.path as string).trim())) return fail(`permissions[${i}].path must be a non-empty string`);
+    if ("path" in rule && !isSelectorList(rule.path)) return fail(`permissions[${i}].path must be a non-empty string or a list of non-empty strings`);
     for (const key of Object.keys(rule)) {
      if (!["kind", "action", "name", "options", "path"].includes(key)) return fail(`permissions[${i}] has invalid selector ${key}`);
     }
@@ -344,7 +344,7 @@ function validateDeclaration(value: unknown, sourcePath: string, index: number):
      if (!Array.isArray(rule[key]) || rule[key].length === 0 || rule[key].some((value) => typeof value !== "string" || !value.trim())) return fail(`permissions[${i}].api must be a non-empty array of non-empty strings`);
      continue;
     }
-    if (key === "tool" || key === "path" || key === "allowedUrl") {
+    if (key === "tool" || key === "path" || key === "allowedUrl" || key === "command") {
      if (!isSelectorList(rule[key])) return fail(`permissions[${i}].${key} must be a non-empty string or a non-empty array of non-empty strings`);
      continue;
     }

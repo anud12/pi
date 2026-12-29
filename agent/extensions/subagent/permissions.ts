@@ -140,7 +140,7 @@ function childProjectRules(serialized: string | undefined): AgentPermission[] {
       continue;
     }
     if (!isSelectorList(rule.path)) throw new Error("Invalid agent permission");
-    if (rule.kind === "command" && (typeof rule.command !== "string" || !(rule.command as string).trim())) throw new Error("Invalid agent permission");
+    if (rule.kind === "command" && !isSelectorList(rule.command)) throw new Error("Invalid agent permission");
     if (rule.kind === "tool" && !isSelectorList(rule.tool)) throw new Error("Invalid agent permission");
     if (rule.kind === "subagent" && (typeof rule.agent !== "string" || !/^(\*|\w[\w.-]*)$/.test(rule.agent))) throw new Error("Invalid agent permission");
     if ("allowedUrl" in rule && !isSelectorList(rule.allowedUrl)) throw new Error("Invalid agent permission");
