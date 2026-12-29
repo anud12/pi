@@ -2,7 +2,11 @@
   "defaultProvider": "local",
   "defaultModel": "/home/acriha/tools/corsair/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
   "defaultThinkingLevel": "high",
-  "defaultTools": ["read", "edit", "write"],
+  "defaultTools": [
+    "read",
+    "edit",
+    "write"
+  ],
   "enabledModels": [
     "local/**",
     "openai/gpt-6.2-sol",
@@ -18,6 +22,6 @@
   "images": {
     "blockImages": false
   },
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "theme": "system"
 }
