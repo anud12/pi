@@ -78,3 +78,34 @@ This runs `agent/bin/pi-launcher.js`, which launches pi using this checkout's
 from the clone). The pi release itself is vendored in git under
 `agent/install/releases/`, so no installer or global pi is needed; a global
 `npm install` is only required for the extension test suites.
+
+## Footer customization (local patch)
+
+The footer in the vendored pi release is patched locally into a 2×2 grid:
+
+| | left | right |
+| --- | --- | --- |
+| **row 1** | cwd (with git branch / session name) | context usage (`82k/500k (16.4%) (auto)`) + session id |
+| **row 2** | extension statuses (e.g. the subagent selector's `agent: blank`) | token stats (`↑… ↓… R… CH…% $…`) + model name (+ thinking level) |
+
+- The context usage percentage still colorizes (yellow >70%, red >90%).
+- The old bottom extension-status line was merged into the bottom-left cell.
+- On narrow terminals the cells truncate left-to-right, keeping the model name visible.
+
+Layout after the patch:
+
+```
+~/.pi (main)            14k/500k (2.9%) (auto) • session <id>
+agent: blank                     ↑10 ↓12 R4.2k CH99.8%  •  <model> • thinking level
+```
+
+Patched files (under `agent/install/releases/<version>/node_modules/@earendil-works/pi-coding-agent/`):
+
+| File | Notes |
+| --- | --- |
+| `dist/bundle/chunks/chunk-KSDI5FD4.js` | **The one that actually runs** — the `pi` binary uses the bundled `dist/bundle/cli.js`, where the footer is inlined (minified) in this chunk. |
+| `dist/modes/interactive/components/footer.js` | Unbundled copy, kept in sync for consistency; editing it alone has no effect. |
+
+⚠️ Both files live inside the vendored release, so **updating pi wipes the patch**.
+After a version bump, re-apply the changes to the new release's chunk (search for
+`no-model` / `FooterComponent` to locate it) and commit.
