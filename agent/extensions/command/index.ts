@@ -22,6 +22,10 @@ const MAX_ARGS = 8;
 const MAX_OUTPUT = 32_768;
 const MAX_RESULT_LINES = 12;
 const DETAIL_OUTPUT = 8192;
+/** Live output updates are emitted at most this often (plus a final flush). */
+const EMIT_INTERVAL_MS = 100;
+/** Per-stream accumulation cap; later bytes are dropped. */
+const MAX_ACCUMULATE = 4 * 1024 * 1024;
 
 const truncate = (s: string, max = MAX_OUTPUT): string =>
 	s.length > max ? `${s.slice(0, max)}\n... [truncated ${s.length - max} chars]` : s;
@@ -32,33 +36,84 @@ function render(steps: Array<{ command: string; args: string[] }>): string {
 		.join("  |  ");
 }
 
-interface StepResult {
+/** Accumulated output of the running call; mutated live so updates can stream. */
+interface StreamState {
 	stdout: string;
 	stderr: string;
 	code: number | null;
+	killed: boolean;
 	error?: string;
-	killed?: boolean;
 }
 
-/** Single step goes through pi.exec (maxBuffer/truncation for free). */
-async function runSingle(
-	pi: ExtensionAPI,
+/** Append output chunk to the state, honoring the per-stream cap. */
+function appendChunk(state: StreamState, which: "stdout" | "stderr", text: string): void {
+	if (state[which].length >= MAX_ACCUMULATE) return;
+	state[which] += text;
+}
+
+/** Live partial result shown while the command runs. */
+function renderPartial(
+	steps: Array<{ command: string; args: string[] }>,
+	dir: string,
+	state: StreamState,
+): string {
+	const parts: string[] = [`$ ${render(steps)}`, `(cwd: ${dir})`, ""];
+	parts.push(state.stdout.trim() ? truncate(state.stdout) : state.code === null ? "(running...)" : "(no stdout)");
+	const errs = state.stderr.split("\n").filter((l) => l !== "");
+	if (errs.length > 0) parts.push("", truncate(errs.join("\n")));
+	parts.push("", state.code !== null ? `[exit code: ${state.code}${state.killed ? ", killed" : ""}]` : "(running...)");
+	return parts.join("\n");
+}
+
+/** Single step: spawn it and stream output into the shared state. */
+function runSingle(
 	step: { command: string; args: string[] },
 	dir: string,
 	signal: AbortSignal | undefined,
 	timeout: number | undefined,
-): Promise<StepResult> {
-	const r = await pi.exec(step.command, step.args, { cwd: dir, timeout, signal });
-	return { stdout: r.stdout, stderr: r.stderr, code: r.code, killed: r.killed };
+	state: StreamState,
+	onData: (which: "stdout" | "stderr", text: string) => void,
+): Promise<void> {
+	return new Promise((res) => {
+		const proc = spawn(step.command, step.args, { cwd: dir });
+		let killed = false;
+		const kill = () => {
+			if (!killed) {
+				killed = true;
+				proc.kill();
+			}
+		};
+		const timer = timeout !== undefined ? setTimeout(kill, timeout) : undefined;
+		const onAbort = () => kill();
+		signal?.addEventListener("abort", onAbort);
+		proc.stdout!.on("data", (d) => {
+			onData("stdout", d.toString());
+		});
+		proc.stderr!.on("data", (d) => {
+			onData("stderr", d.toString());
+		});
+		proc.on("error", (err) => {
+			state.error = err.message;
+		});
+		proc.on("close", (code) => {
+			if (timer !== undefined) clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			state.code = code;
+			state.killed = killed;
+			res();
+		});
+	});
 }
 
 /** Multi-step pipeline: spawn each program, chain stdout -> next stdin. */
-async function runPipeline(
+function runPipeline(
 	steps: Array<{ command: string; args: string[] }>,
 	dir: string,
 	signal: AbortSignal | undefined,
 	timeout: number | undefined,
-): Promise<{ results: StepResult[]; code: number | null; killed: boolean }> {
+	state: StreamState,
+	onData: (which: "stdout" | "stderr", text: string) => void,
+): Promise<void> {
 	const procs = steps.map((s) => spawn(s.command, s.args, { cwd: dir }));
 	for (let i = 0; i < procs.length - 1; i++) {
 		procs[i].stdout.pipe(procs[i + 1].stdin!);
@@ -76,28 +131,31 @@ async function runPipeline(
 	const onAbort = () => killAll();
 	signal?.addEventListener("abort", onAbort);
 
-	try {
-		const results = await Promise.all(
-			procs.map(
-				(p) =>
-					new Promise<StepResult>((res) => {
-						let stdout = "";
-						let stderr = "";
-						let error: string | undefined;
-						p.stdout!.on("data", (d) => (stdout += d));
-						p.stderr!.on("data", (d) => (stderr += d));
-						p.on("error", (err) => {
-							error = err.message;
-						});
-						p.on("close", (code) => res({ stdout, stderr, code, error }));
-					}),
-			),
-		);
-		return { results, code: results[results.length - 1]?.code ?? null, killed };
-	} finally {
-		if (timer !== undefined) clearTimeout(timer);
-		signal?.removeEventListener("abort", onAbort);
-	}
+	return new Promise<void>((res) => {
+		let done = 0;
+		const lastCode = { value: null as number | null };
+		procs.forEach((p, index) => {
+			p.stdout!.on("data", (d) => {
+				onData("stdout", d.toString());
+			});
+			p.stderr!.on("data", (d) => {
+				onData("stderr", d.toString());
+			});
+			p.on("error", (err) => {
+				state.error = err.message;
+			});
+			p.on("close", (code) => {
+				if (index === procs.length - 1) lastCode.value = code;
+				if (++done === procs.length) {
+					if (timer !== undefined) clearTimeout(timer);
+					signal?.removeEventListener("abort", onAbort);
+					state.killed = killed;
+					res();
+				}
+				state.code = lastCode.value;
+			});
+		});
+	});
 }
 
 const stepSchema = Type.Object({
@@ -141,7 +199,7 @@ export default function (pi: ExtensionAPI) {
 			"No shell features: no pipes-as-string, redirects, &&, globs, or $(). " +
 			"cwd is required. Each step is checked against permission rules ({kind: command, tool: \"command\"}); " +
 			"unlisted commands are denied. Optional timeout_ms (milliseconds) kills the call; by default it runs " +
-			"until completion.",
+			"until completion. Output streams live while the command runs.",
 		promptSnippet:
 			"Run programs without a shell (Dockerfile CMD exec form); pipelines via steps[]",
 		promptGuidelines: [
@@ -162,7 +220,7 @@ export default function (pi: ExtensionAPI) {
 			return args as never;
 		},
 
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) {
 				return { content: [{ type: "text", text: "Cancelled" }], details: {} };
 			}
@@ -180,39 +238,55 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
-			let results: StepResult[];
-			let code: number | null;
-			let killed = false;
-			if (steps.length === 1) {
-				results = [await runSingle(pi, steps[0], dir, signal, timeout)];
-				code = results[0].code;
-				killed = results[0].killed === true;
-			} else {
-				const run = await runPipeline(steps, dir, signal, timeout);
-				results = run.results;
-				code = run.code;
-				killed = run.killed;
-			}
+			// Live output: append chunks to the shared state and push partial
+			// results through onUpdate (throttled) so the UI streams the output.
+			const state: StreamState = { stdout: "", stderr: "", code: null, killed: false };
+			let lastEmit = 0;
+			const emit = (force = false) => {
+				if (!onUpdate) return;
+				const now = Date.now();
+				if (!force && now - lastEmit < EMIT_INTERVAL_MS) return;
+				lastEmit = now;
+				onUpdate({
+					content: [{ type: "text", text: renderPartial(steps, dir, state) }],
+					details: {
+						steps,
+						cwd: dir,
+						code: state.code,
+						killed: state.killed,
+						stdout: state.stdout.slice(0, DETAIL_OUTPUT),
+						stderr: state.stderr.slice(0, DETAIL_OUTPUT),
+					},
+				});
+			};
+			const onData = (which: "stdout" | "stderr", text: string) => {
+				appendChunk(state, which, text);
+				emit();
+			};
 
+			if (steps.length === 1) {
+				await runSingle(steps[0], dir, signal, timeout, state, onData);
+			} else {
+				await runPipeline(steps, dir, signal, timeout, state, onData);
+			}
+			emit(true);
+
+			const stdout = state.stdout;
+			const stderr = [state.error && `spawn error: ${state.error}`, state.stderr].filter(Boolean).join("\n");
 			const parts: string[] = [`$ ${render(steps)}`, `(cwd: ${dir})`, ""];
-			const stdout = results.map((r) => r.stdout).filter(Boolean).join("");
-			const stderr = results
-				.map((r) => [r.error && `spawn error: ${r.error}`, r.stderr].filter(Boolean).join("\n"))
-				.filter(Boolean)
-				.join("\n");
 			parts.push(stdout.trim() ? truncate(stdout) : "(no stdout)");
 			const errs = stderr.split("\n").filter(Boolean);
 			if (errs.length > 0) parts.push("", truncate(errs.join("\n")));
-			parts.push("", `[exit code: ${code ?? "n/a"}${killed ? ", killed (timeout/abort)" : ""}]`);
+			parts.push("", `[exit code: ${state.code ?? "n/a"}${state.killed ? ", killed (timeout/abort)" : ""}]`);
 
-			const failed = killed || results.some((r) => r.error) || (code !== null && code !== 0);
+			const failed = state.killed || state.error !== undefined || (state.code !== null && state.code !== 0);
 			return {
 				content: [{ type: "text", text: parts.join("\n") }],
 				details: {
 					steps,
 					cwd: dir,
-					code,
-					killed,
+					code: state.code,
+					killed: state.killed,
 					stdout: stdout.slice(0, DETAIL_OUTPUT),
 					stderr: stderr.slice(0, DETAIL_OUTPUT),
 				},
