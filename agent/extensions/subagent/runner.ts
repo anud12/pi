@@ -235,6 +235,14 @@ export async function runSingleAgent(
 			let closed = false;
 			let killTimer: ReturnType<typeof setTimeout> | undefined;
 			let buffer = "";
+			// With --session-id the CLI warns on stderr when the (always fresh) id has no
+			// session yet; that warning is expected, so it is not part of the result.
+			const IGNORED_STDERR = /^Warning: No project session found with id /;
+			let stderrTail = "";
+			const appendStderrLine = (line: string) => {
+				if (IGNORED_STDERR.test(line)) return;
+				currentResult.stderr += `${line}\n`;
+			};
 			const runningId = ++nextRunningId;
 			let nextRequestId = 0;
 			const pending = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
@@ -394,13 +402,17 @@ export async function runSingleAgent(
 				for (const line of lines) processLine(line);
 			});
 			proc.stderr?.on("data", (data) => {
-				currentResult.stderr += data.toString();
+				stderrTail += data.toString();
+				const lines = stderrTail.split("\n");
+				stderrTail = lines.pop() ?? "";
+				for (const line of lines) appendStderrLine(line);
 			});
 			proc.on("exit", () => {
 				exited = true;
 			});
 			proc.on("close", (code, terminationSignal) => {
 				if (buffer.trim()) processLine(buffer);
+				if (stderrTail.trim()) appendStderrLine(stderrTail);
 				finish({ code, signal: terminationSignal });
 			});
 			proc.on("error", (error) => {
