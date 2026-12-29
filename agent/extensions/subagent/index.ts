@@ -45,6 +45,22 @@ function describeAvailable(agents: AgentConfig[]): string {
 	return agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
 }
 
+/**
+ * Session info block appended to the tool result text so the model sees the
+ * child sessions it can inspect or resume later.
+ */
+function sessionSummary(results: SingleResult[]): string {
+	const lines = results
+		.map((r) => {
+			const info = formatSessionInfo(r);
+			if (!info) return undefined;
+			const label = r.step ? `step ${r.step}` : r.agent;
+			return `[${label}] ${info.replace(/\n/g, " ")}`;
+		})
+		.filter((line): line is string => line !== undefined);
+	return lines.length ? `\n\n${lines.join("\n")}` : "";
+}
+
 function readSettings(): Record<string, unknown> {
 	try {
 		return JSON.parse(fs.readFileSync(path.join(getAgentDir(), "extensions/subagent/settings.json"), "utf8"));
@@ -80,12 +96,14 @@ const TaskItem = Type.Object({
 	agent: Type.String({ description: "Name of the agent to invoke" }),
 	task: Type.String({ description: "Task to delegate to the agent" }),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+	session: Type.Optional(Type.String({ description: "Existing session to pass: session id or path to its .jsonl file. The agent resumes that conversation instead of starting fresh." })),
 });
 
 const ChainItem = Type.Object({
 	agent: Type.String({ description: "Name of the agent to invoke" }),
 	task: Type.String({ description: "Task with optional {previous} placeholder for prior output" }),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+	session: Type.Optional(Type.String({ description: "Existing session to pass: session id or path to its .jsonl file. The agent resumes that conversation instead of starting fresh." })),
 });
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
@@ -103,6 +121,14 @@ const SubagentParams = Type.Object({
 		Type.Boolean({ description: "Deprecated: local code always requires user approval.", default: true }),
 	),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process (single mode)" })),
+	session: Type.Optional(
+		Type.String({
+			description:
+				"Existing session to pass to the agent: a session id or path to its .jsonl session file. " +
+				"The agent continues that conversation instead of starting fresh (single mode; parallel tasks and chain steps use their own session field). " +
+				"The id/file of past runs is reported in their results.",
+		}),
+	),
 });
 
 export default function (pi: ExtensionAPI) {
@@ -219,6 +245,8 @@ export default function (pi: ExtensionAPI) {
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Built-in agents are embedded in the extension; project-local agents come from the project's .pi_local package (agentScope \"both\" or \"project\").",
 			"The system prompt's <available_agents> section lists the agents that can currently be invoked, with a description for each; when none exist it says so.",
+			"The result includes each child's session id (and session file), which can be inspected or resumed later.",
+			"Pass an existing session (session parameter: id or .jsonl file path, single mode or per task/chain step) to have the agent continue that conversation.",
 		].join(" "),
 		parameters: SubagentParams,
 
@@ -249,10 +277,18 @@ export default function (pi: ExtensionAPI) {
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
 				thinkingLevel: ctx.thinkingLevel,
 			};
-			// Persist each child session under a fresh id so it can be inspected or resumed later.
-			if (persistSessions()) {
-				dispatchDefaults.sessionId = `subagent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-			}
+			// Resolve a passed session (id or .jsonl path) into runner dispatch
+			// defaults; a path must already exist, an id is resumed if present.
+			const freshSessionId = () => `subagent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+			const sessionOverride = (session: string): { defaults?: Partial<DispatchDefaults>; error?: string } => {
+				const trimmed = session.trim();
+				if (!trimmed) return { error: "empty session" };
+				const isPath = /[/\\]/.test(trimmed) || trimmed.toLowerCase().endsWith(".jsonl");
+				if (!isPath) return { defaults: { sessionId: trimmed, sessionFile: undefined } };
+				const sessionFile = path.resolve(ctx.cwd, trimmed);
+				if (!fs.existsSync(sessionFile)) return { error: `Session file not found: ${sessionFile}` };
+				return { defaults: { sessionFile, sessionId: undefined } };
+			};
 			// This initial listing is deliberately code-free. Each task's exact cwd is
 			// authorized independently before any project package is imported.
 			const discovery = await discoverAgents(ctx.cwd, agentScope);
@@ -270,6 +306,23 @@ export default function (pi: ExtensionAPI) {
 					results,
 					isError: forceError || results.some(isFailedResult),
 				});
+
+			// A passed session (single mode) replaces the fresh-session default;
+			// per-task/per-step sessions override it per child below.
+			const requestedSession = typeof params.session === "string" ? params.session.trim() : "";
+			if (requestedSession) {
+				const override = sessionOverride(requestedSession);
+				if (override.error) {
+					return {
+						content: [{ type: "text", text: `subagent: ${override.error}` }],
+						details: makeDetails("single", true)([]),
+					};
+				}
+				Object.assign(dispatchDefaults, override.defaults);
+			} else if (persistSessions()) {
+				// Persist each child session under a fresh id so it can be inspected or resumed later.
+				dispatchDefaults.sessionId = freshSessionId();
+			}
 
 			if (modeCount !== 1) {
 				const available = describeAvailable(agents);
@@ -335,6 +388,19 @@ export default function (pi: ExtensionAPI) {
 					const step = params.chain[i];
 					const taskWithContext = step.task.replace(/\{previous\}/g, previousOutput);
 
+					// Per-step session override (id or .jsonl file path).
+					let stepDefaults = dispatchDefaults;
+					if (typeof step.session === "string" && step.session.trim()) {
+						const override = sessionOverride(step.session);
+						if (override.error) {
+							return {
+								content: [{ type: "text", text: `subagent: step ${i + 1}: ${override.error}` }],
+								details: makeDetails("chain")(results),
+							};
+						}
+						stepDefaults = { ...dispatchDefaults, ...override.defaults };
+					}
+
 					// Create update callback that includes all previous results
 					const chainUpdate: OnUpdateCallback | undefined = onUpdateWithProgress
 						? (partial) => {
@@ -351,7 +417,7 @@ export default function (pi: ExtensionAPI) {
 						: undefined;
 
 					const result = await runSingleAgent(
-						dispatchDefaults,
+						stepDefaults,
 						resolvedChain[i],
 						resolvedChain[i].agent?.name ?? step.agent,
 						taskWithContext,
@@ -369,7 +435,7 @@ export default function (pi: ExtensionAPI) {
 							content: [
 								{
 									type: "text",
-									text: truncateModelOutput(`Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`),
+									text: truncateModelOutput(`Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`) + sessionSummary(results),
 								},
 							],
 							details: makeDetails("chain")(results),
@@ -381,7 +447,7 @@ export default function (pi: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: truncateModelOutput(getFinalOutput(results[results.length - 1].messages) || "(no output)"),
+							text: truncateModelOutput(getFinalOutput(results[results.length - 1].messages) || "(no output)") + sessionSummary(results),
 						},
 					],
 					details: makeDetails("chain")(results),
@@ -438,8 +504,34 @@ export default function (pi: ExtensionAPI) {
 					}
 				}
 				const results = await mapWithAgentLimits(params.tasks, MAX_CONCURRENCY, limits, (task, index) => resolvedTasks[index].agent?.name ?? task.agent, async (t, index) => {
+					// Per-task session override (id or .jsonl file path).
+					let taskDefaults = dispatchDefaults;
+					if (typeof t.session === "string" && t.session.trim()) {
+						const override = sessionOverride(t.session);
+						if (override.error) {
+							const failedResult: SingleResult = {
+								agent: t.agent,
+								agentSource: "unknown",
+								task: t.task,
+								status: "failed",
+								exitCode: null,
+								messages: [],
+								stderr: "",
+								usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
+								errorMessage: override.error,
+							};
+							allResults[index] = failedResult;
+							emitParallelUpdate();
+							return failedResult;
+						}
+						taskDefaults = { ...dispatchDefaults, ...override.defaults };
+					} else if (persistSessions()) {
+						// Parallel children run concurrently: each gets its own fresh
+						// session instead of sharing one id (and one session file).
+						taskDefaults = { ...dispatchDefaults, sessionId: freshSessionId() };
+					}
 					const result = await runSingleAgent(
-						dispatchDefaults,
+						taskDefaults,
 						resolvedTasks[index],
 						resolvedTasks[index].agent?.name ?? t.agent,
 						t.task,
@@ -498,7 +590,7 @@ export default function (pi: ExtensionAPI) {
 						content: [
 							{
 								type: "text",
-								text: truncateModelOutput(`Agent ${result.stopReason || result.status}: ${errorMsg}`),
+								text: truncateModelOutput(`Agent ${result.stopReason || result.status}: ${errorMsg}`) + sessionSummary([result]),
 							},
 						],
 						details: makeDetails("single")([result]),
@@ -508,7 +600,7 @@ export default function (pi: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: truncateModelOutput(getFinalOutput(result.messages) || "(no output)"),
+							text: truncateModelOutput(getFinalOutput(result.messages) || "(no output)") + sessionSummary([result]),
 						},
 					],
 					details: makeDetails("single")([result]),
