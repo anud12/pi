@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { StringEnum } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, getAgentDir, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
+import { AssistantMessageComponent, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
@@ -525,6 +525,54 @@ export default function (pi: ExtensionAPI) {
 
 			const mdTheme = getMarkdownTheme();
 
+			// Nested-chat rendering: the child's transcript inside the result box,
+			// matryoshka-style — a user bubble for the task plus the conversation it
+			// produced, using the same components as the main transcript.
+			const CHAT_PAD = 2;
+			const buildChat = (r: SingleResult): Container => {
+				const chat = new Container();
+				chat.addChild(new UserMessageComponent(r.task, mdTheme, CHAT_PAD));
+				for (const msg of r.messages) {
+					if (msg.role === "assistant") {
+						const assistant = msg as AssistantMessage;
+						chat.addChild(new AssistantMessageComponent(assistant, true, mdTheme, undefined, CHAT_PAD));
+						for (const part of assistant.content) {
+							if (part.type === "toolCall") {
+								chat.addChild(
+									new Text(
+										theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
+										CHAT_PAD,
+										0,
+									),
+								);
+							}
+						}
+					} else if (msg.role === "toolResult") {
+						const tool = msg as ToolResultMessage;
+						const lines = tool.content
+							.filter((part) => part.type === "text")
+							.map((part) => (part as { text: string }).text.trim())
+							.filter(Boolean)
+							.join("\n")
+							.split("\n")
+							.filter((line) => line.trim());
+						const preview = lines
+							.slice(0, 2)
+							.map((line) => (line.length > 100 ? `${line.slice(0, 97)}...` : line))
+							.join(" · ");
+						const extra = lines.length > 2 ? ` (+${lines.length - 2} lines)` : "";
+						chat.addChild(
+							new Text(
+								theme.fg(tool.isError ? "error" : "muted", `${tool.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
+								CHAT_PAD,
+								0,
+							),
+						);
+					}
+				}
+				return chat;
+			};
+
 			const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
 				const toShow = limit ? items.slice(-limit) : items;
 				const skipped = limit && items.length > limit ? items.length - limit : 0;
@@ -575,28 +623,7 @@ export default function (pi: ExtensionAPI) {
 						for (const line of sessionInfo.split("\n"))
 							container.addChild(new Text(theme.fg("dim", line), 0, 0));
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("muted", "─── Task ───"), 0, 0));
-					container.addChild(new Text(theme.fg("dim", r.task), 0, 0));
-					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("muted", "─── Output ───"), 0, 0));
-					if (displayItems.length === 0 && !finalOutput) {
-						container.addChild(new Text(theme.fg("muted", "(no output)"), 0, 0));
-					} else {
-						for (const item of displayItems) {
-							if (item.type === "toolCall") {
-								container.addChild(
-									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
-										0,
-										0,
-									),
-								);
-							} else if (item.text.trim()) {
-								container.addChild(new Spacer(1));
-								container.addChild(new Markdown(item.text.trim(), 0, 0, mdTheme));
-							}
-						}
-					}
+					for (const child of buildChat(r)) container.addChild(child);
 					const usageStr = formatUsageStats(r.usage, r.model, r.elapsedMs);
 					if (usageStr) {
 						container.addChild(new Spacer(1));
@@ -665,8 +692,6 @@ export default function (pi: ExtensionAPI) {
 
 					for (const r of details.results) {
 						const rIcon = resultIcon(r);
-						const displayItems = getDisplayItems(r.messages);
-						const finalOutput = getFinalOutput(r.messages);
 
 						container.addChild(new Spacer(1));
 						container.addChild(
@@ -676,7 +701,6 @@ export default function (pi: ExtensionAPI) {
 								0,
 							),
 						);
-						container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
 						const chainSessionInfo = sessionLine(r);
 						if (chainSessionInfo)
 							for (const line of chainSessionInfo.split("\n"))
@@ -688,24 +712,9 @@ export default function (pi: ExtensionAPI) {
 						if (r.stderr.trim())
 							container.addChild(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
 
-						// Show tool calls
-						for (const item of displayItems) {
-							if (item.type === "toolCall") {
-								container.addChild(
-									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
-										0,
-										0,
-									),
-								);
-							}
-						}
-
-						// Show final output as markdown
-						if (finalOutput) {
-							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
-						}
+						// The step's transcript, rendered as a nested chat.
+						container.addChild(new Spacer(1));
+						for (const child of buildChat(r)) container.addChild(child);
 
 						const stepUsage = formatUsageStats(r.usage, r.model, r.elapsedMs);
 						if (stepUsage) container.addChild(new Text(theme.fg("dim", stepUsage), 0, 0));
@@ -769,14 +778,11 @@ export default function (pi: ExtensionAPI) {
 
 					for (const r of details.results) {
 						const rIcon = resultIcon(r);
-						const displayItems = getDisplayItems(r.messages);
-						const finalOutput = getFinalOutput(r.messages);
 
 						container.addChild(new Spacer(1));
 						container.addChild(
 							new Text(`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ${rIcon}`, 0, 0),
 						);
-						container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
 						const taskSessionInfo = sessionLine(r);
 						if (taskSessionInfo)
 							for (const line of taskSessionInfo.split("\n"))
@@ -788,24 +794,9 @@ export default function (pi: ExtensionAPI) {
 						if (r.stderr.trim())
 							container.addChild(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
 
-						// Show tool calls
-						for (const item of displayItems) {
-							if (item.type === "toolCall") {
-								container.addChild(
-									new Text(
-										theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme), true),
-										0,
-										0,
-									),
-								);
-							}
-						}
-
-						// Show final output as markdown
-						if (finalOutput) {
-							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
-						}
+						// The task's transcript, rendered as a nested chat.
+						container.addChild(new Spacer(1));
+						for (const child of buildChat(r)) container.addChild(child);
 
 						const taskUsage = formatUsageStats(r.usage, r.model, r.elapsedMs);
 						if (taskUsage) container.addChild(new Text(theme.fg("dim", taskUsage), 0, 0));

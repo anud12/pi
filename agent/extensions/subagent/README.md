@@ -17,6 +17,10 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 
 While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view. Child extension UI prompts are cancelled rather than implicitly approved.
 
+## Nested-chat rendering
+
+The expanded view (Ctrl+O, or always via `autoExpand`) renders each subagent's transcript as a chat inside the result box — matryoshka-style, using the same components as the main transcript: the task appears as a user bubble, assistant turns render as markdown, tool calls appear as `→` lines (a nested `subagent` call shows as `subagent <agent> <task>`), and tool results as compact `↩` previews (first two lines, errors in red). Thinking blocks stay collapsed to a one-line label. The collapsed view keeps the compact last-items preview.
+
 ## Session visibility
 
 Each child reports its session id via `get_state` right after startup. The id is shown in every result view (single, per chain step, per parallel task) and in the Ctrl+Alt+G steering selector. By default each child session is persisted with `--session-id subagent-<random>` (`persistSessions: true`), so the id can be inspected or resumed later with `pi --session <id>` from the task's working directory; the result view also shows the session file path when one exists. Set `persistSessions: false` in `settings.json` for ephemeral in-memory sessions — the id is then only meaningful while the child runs.

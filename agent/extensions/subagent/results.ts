@@ -120,6 +120,19 @@ export function formatToolCall(
 				(target ? themeFg("dim", ` ${target}`) : "")
 			);
 		}
+		case "subagent": {
+			const a = args as { agent?: string; task?: string; tasks?: unknown[]; chain?: unknown[] };
+			const name = a.agent
+				? `subagent ${a.agent}`
+				: a.chain
+					? `subagent chain (${a.chain.length} steps)`
+					: a.tasks
+						? `subagent parallel (${a.tasks.length} tasks)`
+						: "subagent";
+			const task = typeof a.task === "string" ? a.task.trim() : "";
+			const preview = task ? (!full && task.length > 60 ? `${task.slice(0, 57)}...` : task) : "";
+			return themeFg("accent", name) + (preview ? themeFg("dim", ` ${preview}`) : "");
+		}
 		default: {
 			const argsStr = JSON.stringify(args);
 			const preview = !full && argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;
