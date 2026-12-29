@@ -546,7 +546,8 @@ export default function (pi: ExtensionAPI) {
 			// (toolPendingBg / toolSuccessBg / toolErrorBg), like the tool-execution
 			// components.
 			const CHAT_PAD = 2;
-			const buildChat = (r: SingleResult): Component[] => {
+			const MAX_NESTED_CHAT_DEPTH = 3;
+			const buildChat = (r: SingleResult, depth = 0): Component[] => {
 				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
 				const resultsByCallId = new Map<string, ToolResultMessage>();
 				for (const msg of r.messages) {
@@ -558,17 +559,31 @@ export default function (pi: ExtensionAPI) {
 					chat.push(new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD));
 					for (const part of assistant.content) {
 						if (part.type !== "toolCall") continue;
+						const callLine = new Text(
+							theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
+							0,
+							0,
+						);
 						const result = resultsByCallId.get(part.id);
+						const nestedResults = result?.toolName === "subagent" ? (result.details as SubagentDetails | undefined)?.results : undefined;
+						if (nestedResults && nestedResults.length > 0 && depth < MAX_NESTED_CHAT_DEPTH) {
+							// Recurse into the nested children's own chats: their details carry
+							// their full transcripts, so the matryoshka keeps unfolding.
+							chat.push(new Spacer(1), callLine);
+							for (const child of nestedResults) {
+								const icon = isFailedResult(child) ? "✗" : child.status === "completed" ? "✓" : "⏳";
+								chat.push(new Spacer(1));
+								chat.push(new Text(theme.fg("muted", `─── ${child.agent} ${icon}${child.sessionId ? ` ${child.sessionId}` : ""} ───`), CHAT_PAD, 0));
+								chat.push(...buildChat(child, depth + 1));
+								const childUsage = formatUsageStats(child.usage, child.model, child.elapsedMs);
+								if (childUsage) chat.push(new Text(theme.fg("dim", childUsage), CHAT_PAD, 0));
+							}
+							continue;
+						}
 						const bgFn = (text: string) =>
 							theme.bg(!result ? "toolPendingBg" : result.isError ? "toolErrorBg" : "toolSuccessBg", text);
 						const box = new Box(1, 0, bgFn);
-						box.addChild(
-							new Text(
-								theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
-								0,
-								0,
-							),
-						);
+						box.addChild(callLine);
 						if (result) {
 							const lines = result.content
 								.filter((part) => part.type === "text")
@@ -577,8 +592,8 @@ export default function (pi: ExtensionAPI) {
 								.join("\n")
 								.split("\n")
 								.filter((line) => line.trim());
-							// A nested subagent result keeps its structure: show many more lines so
-							// the matryoshka stays readable; ordinary tools keep the compact preview.
+							// Fallback for nested subagent results without usable details:
+							// keep more of the returned summary so it stays readable.
 							const nested = result.toolName === "subagent";
 							const maxLines = nested ? 30 : 2;
 							const lineCap = nested ? 160 : 100;
@@ -587,15 +602,15 @@ export default function (pi: ExtensionAPI) {
 							const clip = (line: string) => (line.length > lineCap ? `${line.slice(0, lineCap - 3)}...` : line);
 							if (nested) {
 								shown.forEach((line, index) => {
-									const text = index === 0 ? `\u21a9 ${line}` : line;
+									const text = index === 0 ? `↩ ${line}` : line;
 									box.addChild(new Text(theme.fg(color, clip(text)), 0, 0));
 								});
 							} else {
-								const preview = shown.map(clip).join(" \u00b7 ");
+								const preview = shown.map(clip).join(" · ");
 								const extra = lines.length > shown.length ? ` (+${lines.length - shown.length} lines)` : "";
 								box.addChild(
 									new Text(
-										theme.fg(color, `${result.isError ? "\u2717" : "\u21a9"} ${preview || "(empty)"}${extra}`),
+										theme.fg(color, `${result.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
 										0,
 										0,
 									),
