@@ -33,6 +33,7 @@ permissions:
   - { kind: tool, tool: codemode, action: allow }
   - { kind: tool, tool: browser,  action: allow }
   # command execution (no command rules = default deny; "**" allows all)
+  - { kind: command, tool: bash,    command: "**", path: "/**", action: allow }
   - { kind: command, tool: command, command: "**", path: "/**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, agent: "blank", action: allow }
@@ -44,6 +45,7 @@ systemPrompt: |-
   General-purpose assistant
   # Command execution
 
-  bash and powershell are disabled. Run programs with the `command` tool —
-  no shell. Single: {command, args, cwd}. Pipeline: {steps: [{command, args}], cwd}.
-  cwd is required; only permission-listed commands run.
+  bash runs raw shell commands. For shell-free execution, prefer the
+  `command` tool: single {command, args, cwd} or pipeline
+  {steps: [{command, args}], cwd}. cwd is required; only permission-listed
+  commands run.
