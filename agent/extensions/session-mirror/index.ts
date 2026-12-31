@@ -27,6 +27,10 @@ import { Container, Text } from "@earendil-works/pi-tui";
 import { watchAndTick } from "../subagent/tail.ts";
 
 const MIRROR_TYPE = "session-mirror";
+/** Widget key + stream side-channel (<session>.stream.json). */
+const STREAM_WIDGET = "session-mirror-stream";
+const STREAM_THROTTLE_MS = 150;
+const streamPathOf = (sessionFile: string): string => `${sessionFile}.stream.json`;
 
 type MirrorPayload =
 	| { kind: "user"; text: string }
@@ -57,8 +61,10 @@ const summaryOf = (payload: MirrorPayload): string => {
 
 export default function (pi: ExtensionAPI) {
 	let stopTail: (() => void) | undefined;
+	let stopStream: (() => void) | undefined;
 	let byteOffset = 0;
 	let partial = "";
+	let lastStreamWrite = 0;
 
 	pi.registerMessageRenderer(MIRROR_TYPE, (message, options, theme) => {
 		const payload = message.details as MirrorPayload | undefined;
@@ -71,6 +77,33 @@ export default function (pi: ExtensionAPI) {
 		const preview = payload.text.slice(0, 400);
 		if (preview) box.addChild(new Text(theme.fg("muted", preview), 0, 0));
 		return box;
+	});
+
+	// Owner side of the live stream: whoever is streaming writes throttled
+	// snapshots of the partial assistant message to the side-channel file.
+	pi.on("message_update", async (event, ctx) => {
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return;
+		const message = event.message as { role?: string } | undefined;
+		if (message?.role !== "assistant") return;
+		const now = Date.now();
+		if (now - lastStreamWrite < STREAM_THROTTLE_MS) return;
+		lastStreamWrite = now;
+		try {
+			fs.writeFileSync(streamPathOf(file), JSON.stringify({ streaming: true, message: event.message }), "utf8");
+		} catch {
+			/* best effort */
+		}
+	});
+
+	pi.on("message_end", async (event, ctx) => {
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return;
+		try {
+			fs.writeFileSync(streamPathOf(file), JSON.stringify({ streaming: false, message: event.message }), "utf8");
+		} catch {
+			/* best effort */
+		}
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -125,11 +158,50 @@ export default function (pi: ExtensionAPI) {
 
 		// Event-driven tail; the fallback interval only covers missed events.
 		stopTail = watchAndTick(() => file, poll, 1500);
+
+		// Sibling side of the live stream: while the stream file says
+		// "streaming" and the local agent is idle (we are not the owner of
+		// this turn), render the partial message as a widget above the editor.
+		// Pre-create the side file so the watcher attaches immediately.
+		const streamFile = streamPathOf(file);
+		if (!fs.existsSync(streamFile)) {
+			try {
+				fs.writeFileSync(streamFile, "", "utf8");
+			} catch {
+				/* best effort */
+			}
+		}
+		stopStream = watchAndTick(
+			() => streamFile,
+			() => {
+				if (ctx.mode !== "tui") return;
+				let snap: { streaming?: boolean; message?: Record<string, unknown> } | undefined;
+				try {
+					snap = JSON.parse(fs.readFileSync(streamFile, "utf8"));
+				} catch {
+					return;
+				}
+				if (!snap?.streaming) {
+					ctx.ui.setWidget(STREAM_WIDGET, undefined);
+					return;
+				}
+				if (!ctx.isIdle()) return;
+				const message = snap.message;
+				ctx.ui.setWidget(
+					STREAM_WIDGET,
+					() => new AssistantMessageComponent(message as never, false, getMarkdownTheme(), undefined, 0),
+					{ placement: "aboveEditor" },
+				);
+			},
+			750,
+		);
 	});
 
 	pi.on("session_shutdown", async () => {
 		stopTail?.();
 		stopTail = undefined;
+		stopStream?.();
+		stopStream = undefined;
 	});
 }
 
