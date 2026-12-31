@@ -13,24 +13,68 @@
  * windows).
  *
  * Granularity is per session entry: user messages, assistant messages (on
- * completion — streaming tokens live in the owner's buffer), and tool
- * results. Compaction/label/branch entries are skipped.
+ * completion — streaming tokens live in the owner's buffer), and tool calls,
+ * which mirror the main chat's rendering: a ToolExecutionComponent per
+ * toolCall block, updated in place when the matching toolResult entry
+ * arrives. Compaction/label/branch entries are skipped.
  */
 import * as fs from "node:fs";
 import {
 	AssistantMessageComponent,
+	ToolExecutionComponent,
 	UserMessageComponent,
 	getMarkdownTheme,
 	type ExtensionAPI,
+	type ToolExecutionOptions,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { Container, Text, type Component, type TUI } from "@earendil-works/pi-tui";
 import { watchAndTick } from "../subagent/tail.ts";
 
 const MIRROR_TYPE = "session-mirror";
+/** Tool components the mirror is waiting on a result for (like the main chat). */
+const pendingTools = new Map<string, ToolExecutionComponent>();
+/** Tool results by toolCallId, so renderer rebuilds re-apply them. */
+const toolResults = new Map<string, unknown>();
+const MAX_PENDING_TOOLS = 200;
+/** The message renderer gets no TUI; tool components only call requestRender. */
+const uiStub = { requestRender: () => {} } as unknown as TUI;
 /** Widget key + stream side-channel (<session>.stream.json). */
 const STREAM_WIDGET = "session-mirror-stream";
 const STREAM_THROTTLE_MS = 150;
 const streamPathOf = (sessionFile: string): string => `${sessionFile}.stream.json`;
+
+/** OSC 133 shell-integration zone markers AssistantMessageComponent wraps in. */
+const ZONE_A = "\x1b]133;A\x07";
+const ZONE_BC = "\x1b]133;B\x07\x1b]133;C\x07";
+
+/**
+ * Clamp a component's rendered output to its last `maxLines()` lines — the
+ * streaming tail. pi caps *string* widgets at 10 lines but component widgets
+ * are unbounded, so a long thinking block overflows the viewport above the
+ * editor and stops repainting; a stable tail height keeps the layout sane.
+ */
+export class TailClamp {
+	private inner: Component;
+	private maxLines: () => number;
+	constructor(inner: Component, maxLines: () => number) {
+		this.inner = inner;
+		this.maxLines = maxLines;
+	}
+	render(width: number): readonly string[] {
+		const lines = this.inner.render(width);
+		const max = this.maxLines();
+		if (lines.length <= max) return lines;
+		const out = lines
+			.slice(lines.length - max)
+			.map((line) => line.replaceAll(ZONE_A, "").replaceAll(ZONE_BC, ""));
+		out[0] = ZONE_A + out[0];
+		out[out.length - 1] += ZONE_BC;
+		return out;
+	}
+	invalidate(): void {
+		this.inner.invalidate?.();
+	}
+}
 
 type MirrorPayload =
 	| { kind: "user"; text: string }
@@ -65,13 +109,52 @@ export default function (pi: ExtensionAPI) {
 	let byteOffset = 0;
 	let partial = "";
 	let lastStreamWrite = 0;
+	let lastCwd = process.cwd();
 
 	pi.registerMessageRenderer(MIRROR_TYPE, (message, options, theme) => {
 		const payload = message.details as MirrorPayload | undefined;
 		if (!payload) return undefined;
 		const markdownTheme = getMarkdownTheme();
 		if (payload.kind === "user") return new UserMessageComponent(payload.text, markdownTheme, options.outputPad);
-		if (payload.kind === "assistant") return new AssistantMessageComponent(payload.message as never, false, markdownTheme, undefined, options.outputPad);
+		if (payload.kind === "assistant") {
+			// Mirror the main chat: assistant text plus one tool component per
+			// toolCall block; results update those components in place.
+			const container = new Container();
+			container.addChild(new AssistantMessageComponent(payload.message as never, false, markdownTheme, undefined, options.outputPad));
+			const content = (payload.message as { content?: unknown }).content;
+			if (Array.isArray(content)) {
+				for (const block of content) {
+					if (typeof block !== "object" || !block || (block as { type?: string }).type !== "toolCall") continue;
+					const call = block as { id?: string; name?: string; arguments?: unknown };
+					const component = new ToolExecutionComponent(
+						call.name ?? "",
+						call.id ?? "",
+						call.arguments,
+						{ outputPad: options.outputPad } as ToolExecutionOptions,
+						undefined,
+						uiStub,
+						lastCwd,
+					);
+					// Rebuilds re-run the renderer: re-apply stored results (and
+					// aborted/error stops) so the box stays identical across them.
+					const stored = toolResults.get(call.id ?? "");
+					const stopReason = (payload.message as { stopReason?: string }).stopReason;
+					if (stored) component.updateResult(stored as never);
+					else if (stopReason === "aborted" || stopReason === "error")
+						component.updateResult({
+							content: [{ type: "text", text: stopReason === "aborted" ? "Operation aborted" : ((payload.message as { errorMessage?: string }).errorMessage || "Error") }],
+							isError: true,
+						});
+					pendingTools.set(call.id ?? "", component);
+					if (pendingTools.size > MAX_PENDING_TOOLS) {
+						const oldest = pendingTools.keys().next().value;
+						if (oldest !== undefined) pendingTools.delete(oldest);
+					}
+					container.addChild(component);
+				}
+			}
+			return container;
+		}
 		const box = new Container();
 		box.addChild(new Text(theme.fg("accent", `⚙ ${payload.toolName || payload.toolCallId} ${payload.isError ? "✗" : "✓"}`), 0, 0));
 		const preview = payload.text.slice(0, 400);
@@ -108,6 +191,9 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		stopTail?.();
+		lastCwd = ctx.cwd;
+		pendingTools.clear();
+		toolResults.clear();
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;
 		byteOffset = fs.existsSync(file) ? fs.statSync(file).size : 0;
@@ -144,6 +230,18 @@ export default function (pi: ExtensionAPI) {
 				// Mirror messages (ours or a peer's) are not mirrored again.
 				if (entry.type === "custom" && entry.customType === MIRROR_TYPE) continue;
 				if (known.has(entry.id)) continue;
+				// Tool results update the mirrored tool component in place, like
+				// the main chat's renderedPendingTools; no chat item is added.
+				if (entry.message?.role === "toolResult") {
+					const id = entry.message.toolCallId ?? "";
+					const component = id ? pendingTools.get(id) : undefined;
+					if (component) {
+						if (id) toolResults.set(id, entry.message);
+						component.updateResult(entry.message as never);
+						mirroredIds.add(entry.id);
+						continue;
+					}
+				}
 				const payload = toPayload(entry);
 				if (!payload) {
 					mirroredIds.add(entry.id);
@@ -189,7 +287,12 @@ export default function (pi: ExtensionAPI) {
 				const message = snap.message;
 				ctx.ui.setWidget(
 					STREAM_WIDGET,
-					() => new AssistantMessageComponent(message as never, false, getMarkdownTheme(), undefined, 0),
+					(tui) =>
+						new TailClamp(
+							new AssistantMessageComponent(message as never, false, getMarkdownTheme(), undefined, 0),
+							// Reserve header, editor, footer and spacer rows.
+							() => Math.max(4, (tui?.terminal?.rows ?? 24) - 12),
+						),
 					{ placement: "aboveEditor" },
 				);
 			},

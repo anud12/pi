@@ -93,7 +93,7 @@ test("owner writes stream snapshots; siblings render them as a widget", { timeou
 	const live = widgets.at(-1);
 	assert.equal(live?.key, "session-mirror-stream");
 	assert.equal(typeof live?.content, "function");
-	const component = live.content(null, { fg: (_c, t) => t, bg: (_c, t) => t });
+	const component = live.content({ terminal: { rows: 40 } }, { fg: (_c, t) => t, bg: (_c, t) => t });
 	assert.ok(component.render(80).join("\n").includes("streaming words"));
 
 	// Owner window (locally streaming) does not render the widget.
@@ -108,6 +108,51 @@ test("owner writes stream snapshots; siblings render them as a widget", { timeou
 	handlers.message_end?.[0]?.({ message: partial }, { sessionManager: { getSessionFile: () => file } });
 	await new Promise((r) => setTimeout(r, 400));
 	assert.equal(widgets.at(-1)?.content, undefined);
+});
+
+test("tool calls mirror as real tool boxes with in-place results", { timeout: 20000 }, async (t) => {
+	const { dir, file, sent, renderers, handlers } = await setup();
+	t.after(() => {
+		handlers.session_shutdown?.[0]?.();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const theme = { fg: (_c, t) => t, bg: (_c, t) => t };
+	const render = (msg) => renderers[msg.customType]?.(msg, { expanded: false, outputPad: 0 }, theme);
+
+	fs.appendFileSync(
+		file,
+		JSON.stringify({
+			id: "a1",
+			type: "message",
+			message: {
+				role: "assistant",
+				content: [
+					{ type: "text", text: "running a tool" },
+					{ type: "toolCall", id: "tc1", name: "bash", arguments: { command: "echo hi" } },
+				],
+				stopReason: "toolUse",
+			},
+		}) + "\n",
+	);
+	await new Promise((r) => setTimeout(r, 600));
+	assert.equal(sent.length, 1);
+	const live = render(sent[0]);
+	assert.ok(live.render(100).join("\n").includes("echo hi"), "tool args shown");
+	assert.ok(!live.render(100).join("\n").includes("peer-out"), "no result yet");
+
+	fs.appendFileSync(
+		file,
+		JSON.stringify({
+			id: "r1",
+			type: "message",
+			message: { role: "toolResult", toolCallId: "tc1", toolName: "bash", content: [{ type: "text", text: "peer-out" }], isError: false },
+		}) + "\n",
+	);
+	await new Promise((r) => setTimeout(r, 600));
+	// The component already on screen was updated in place...
+	assert.ok(live.render(100).join("\n").includes("peer-out"), "result applied in place");
+	// ...and renderer rebuilds re-apply it.
+	assert.ok(render(sent[0]).render(100).join("\n").includes("peer-out"), "result survives rebuild");
 });
 
 test("mirrors entries appended in a later cycle (event-driven wake)", { timeout: 20000 }, async (t) => {
@@ -125,4 +170,29 @@ test("mirrors entries appended in a later cycle (event-driven wake)", { timeout:
 		sent.map((m) => m.details?.kind),
 		["user", "assistant"],
 	);
+});
+
+test("TailClamp keeps the streaming tail and re-wraps OSC 133 zones", { timeout: 20000 }, async () => {
+	const { TailClamp } = await import("../index.ts");
+	const ZA = "\x1b]133;A\x07";
+	const ZBC = "\x1b]133;B\x07\x1b]133;C\x07";
+	const inner = {
+		render: () => {
+			const lines = Array.from({ length: 12 }, (_, i) => `line-${i}`);
+			lines[0] = ZA + lines[0];
+			lines[lines.length - 1] += ZBC;
+			return lines;
+		},
+		invalidate: () => {},
+	};
+	const clamp = new TailClamp(inner, () => 3);
+	assert.deepEqual(clamp.render(80), [ZA + "line-9", "line-10", "line-11" + ZBC]);
+	const short = new TailClamp(
+		{
+			render: () => ["a", "b"],
+			invalidate: () => {},
+		},
+		() => 10,
+	);
+	assert.deepEqual(short.render(80), ["a", "b"]);
 });
