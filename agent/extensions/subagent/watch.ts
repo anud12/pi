@@ -8,9 +8,11 @@
  * file next to the session file: the viewer appends JSON lines, the owning
  * pi process (which holds the child's RPC stdin) forwards them.
  *
- * openWatchWindow spawns a new terminal window running pi with
- * PI_SUBAGENT_WATCH set; the extension then opens the watch overlay there
- * automatically, so clicking a subagent_call block opens the live feed.
+ * openResumedSessionWindow spawns a new terminal window running
+ * `pi --session <file>`: a full resumed pi instance on the child's session
+ * (live via session-mirror, continuable). Clicking a subagent_call block
+ * uses it; openWatchWindow (PI_SUBAGENT_WATCH → overlay in a new window)
+ * is the fallback when no terminal launcher is known.
  */
 
 import { spawn } from "node:child_process";
@@ -353,19 +355,21 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 	);
 }
 
+/** Quote an argument for a shell command line (spaces only). */
+const quoteArg = (arg: string): string => (/[\s"]/.test(arg) ? `"${arg}"` : arg);
+
+/** Build the `pi <args>` command line for a new terminal window. */
+export const piCommand = (args: string[] = []): string => ["pi", ...args].map(quoteArg).join(" ");
+
 /**
- * Open the live feed in a new terminal window: a fresh pi runs with
- * PI_SUBAGENT_WATCH set, and the extension opens the watch overlay there.
- * Returns false when no terminal launcher is known (use /subwatch instead).
+ * Spawn `pi <args>` in a new terminal window on the current platform.
+ * Returns false when no terminal launcher is known.
  */
-export function openWatchWindow(target: { sessionFile?: string; sessionId?: string; handle?: string }): boolean {
-	const value = target.sessionFile ?? target.sessionId;
-	if (!value) return false;
-	const title = `Pi watch ${target.handle ?? ""}`.trim();
-	const env = { ...process.env, PI_SUBAGENT_WATCH: value };
+function spawnPiWindow(title: string, args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+	const command = piCommand(args);
 	try {
 		if (process.platform === "win32") {
-			const child = spawn("cmd.exe", ["/d", "/c", "start", title, "cmd", "/k", "pi"], {
+			const child = spawn("cmd.exe", ["/d", "/c", "start", title, "cmd", "/k", command], {
 				env,
 				detached: true,
 				stdio: "ignore",
@@ -374,8 +378,8 @@ export function openWatchWindow(target: { sessionFile?: string; sessionId?: stri
 			return true;
 		}
 		if (process.platform === "darwin") {
-			const script = `PI_SUBAGENT_WATCH=${JSON.stringify(value)} pi`;
-			const child = spawn("osascript", ["-e", `tell application "Terminal" to do script ${JSON.stringify(script)}`], {
+			const child = spawn("osascript", ["-e", `tell application "Terminal" to do script ${JSON.stringify(command)}`], {
+				env,
 				detached: true,
 				stdio: "ignore",
 			});
@@ -388,7 +392,7 @@ export function openWatchWindow(target: { sessionFile?: string; sessionId?: stri
 			["xterm", ["-e"]],
 		] as const) {
 			try {
-				const child = spawn(launcher, [...prefix, "pi"], { env, detached: true, stdio: "ignore" });
+				const child = spawn(launcher, [...prefix, ...["pi", ...args]], { env, detached: true, stdio: "ignore" });
 				child.on("error", () => {});
 				child.unref();
 				return true;
@@ -400,4 +404,30 @@ export function openWatchWindow(target: { sessionFile?: string; sessionId?: stri
 		/* fall through */
 	}
 	return false;
+}
+
+/**
+ * Resume the subagent's session in a new terminal window: a full pi instance
+ * on the child's session file (`pi --session <file>`), resumed in the
+ * session's working directory. The sibling window shows the conversation
+ * live (session-mirror mirrors appends and streaming) and can continue it.
+ * Returns false when no terminal launcher is known.
+ */
+export function openResumedSessionWindow(target: { sessionFile?: string; sessionId?: string; handle?: string }): boolean {
+	const value = target.sessionFile ?? target.sessionId;
+	if (!value) return false;
+	const title = `Pi ${target.handle ?? ""}`.trim();
+	return spawnPiWindow(title, ["--session", value]);
+}
+
+/**
+ * Open the live feed overlay in a new terminal window: a fresh pi runs with
+ * PI_SUBAGENT_WATCH set, and the extension opens the watch overlay there.
+ * Returns false when no terminal launcher is known (use /subwatch instead).
+ */
+export function openWatchWindow(target: { sessionFile?: string; sessionId?: string; handle?: string }): boolean {
+	const value = target.sessionFile ?? target.sessionId;
+	if (!value) return false;
+	const title = `Pi watch ${target.handle ?? ""}`.trim();
+	return spawnPiWindow(title, [], { ...process.env, PI_SUBAGENT_WATCH: value });
 }
