@@ -59,12 +59,19 @@ test("delegation checks each task cwd before import even when confirmation is di
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "local-delegate-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const a = project(root, "a"), b = project(root, "b");
-  let tool;
-  const pi = { on() {}, registerCommand() {}, registerShortcut() {}, registerTool(value) { tool = value; } };
+  // The sync tool is legacy (off by default): opt in for this test via settings.
+  const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
+  const settingsPath = path.join(getAgentDir(), "extensions/subagent/settings.json");
+  const priorSettings = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, "utf8") : undefined;
+  const writeSettings = (value) => fs.writeFileSync(settingsPath, value === undefined ? "" : value);
+  writeSettings(JSON.stringify({ ...(JSON.parse(priorSettings ?? "{}")), syncTool: true }));
+  t.after(() => writeSettings(priorSettings));
+  const tools = {};
+  const pi = { on() {}, registerCommand() {}, registerShortcut() {}, registerTool(value) { tools[value.name] = value; } };
   subagentExtension(pi);
   const ctx = { ...context(false), cwd: a, model: undefined, thinkingLevel: undefined };
   Object.assign(ctx.ui, { notify() {} });
-  const result = await tool.execute("id", { agent: "local-agent", task: "test", cwd: b, agentScope: "both", confirmProjectAgents: false }, undefined, undefined, ctx);
+  const result = await tools.subagent.execute("id", { agent: "local-agent", task: "test", cwd: b, agentScope: "both", confirmProjectAgents: false }, undefined, undefined, ctx);
   assert.equal(result.details.isError, true);
   assert.match(result.content[0].text, /not approved/);
   assert.equal(ctx.calls.length, 1);

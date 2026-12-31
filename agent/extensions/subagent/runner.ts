@@ -62,6 +62,13 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 
 export type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
+/**
+ * How deep subagent delegation may nest. A child at this depth loses the
+ * subagent tools, so a delegated agent cannot start an endless cascade of
+ * children that each delegate the same task onward.
+ */
+export const MAX_SUBAGENT_DEPTH = 3;
+
 export interface RunningSubagent {
 	id: number;
 	agent: string;
@@ -76,6 +83,18 @@ const runningSubagents = new Map<number, RunningSubagent>();
 let nextRunningId = 0;
 export function listRunningSubagents(): RunningSubagent[] {
 	return [...runningSubagents.values()];
+}
+
+/**
+ * Steering bridge keyed by child session id: lets a cross-process viewer
+ * (the watch overlay) reach the child's RPC stdin through the owning process.
+ */
+const steerBySession = new Map<string, (message: string) => Promise<void>>();
+
+export function steerSession(sessionId: string, message: string): Promise<void> {
+	const steer = steerBySession.get(sessionId);
+	if (!steer) return Promise.reject(new Error(`No running subagent with session ${sessionId}`));
+	return steer(message);
 }
 
 export interface DispatchDefaults {
@@ -181,10 +200,14 @@ export async function runSingleAgent(
 		args.push("--thinking", dispatchDefaults.thinkingLevel);
 	}
 	// The tool set is derived from the agent's effective permission rules.
+	// At max depth the subagent tools are dropped: children of children must
+	// not keep delegating the task onward forever.
+	const depth = Number(process.env.PI_SUBAGENT_DEPTH ?? "0") + 1;
 	const derivedTools = toolsFromPermissions(effectivePermissions(agent));
 	if (derivedTools) {
-	 if (derivedTools.length > 0) args.push("--tools", derivedTools.join(","));
-	 else args.push("--exclude-tools", "*");
+		const limited = depth >= MAX_SUBAGENT_DEPTH ? derivedTools.filter((tool) => !tool.startsWith("subagent")) : derivedTools;
+		if (limited.length > 0) args.push("--tools", limited.join(","));
+		else args.push("--exclude-tools", "*");
 	}
 
 	let tmpPromptDir: string | null = null;
@@ -279,6 +302,7 @@ export async function runSingleAgent(
 						const data = event.data ?? {};
 						if (typeof data.sessionId === "string") {
 							currentResult.sessionId = data.sessionId;
+							steerBySession.set(data.sessionId, (message) => send({ type: "steer", message }));
 							const entry = runningSubagents.get(runningId);
 							if (entry) entry.sessionId = data.sessionId;
 							if (typeof data.sessionFile === "string") {
@@ -350,6 +374,7 @@ export async function runSingleAgent(
 				settled = true;
 				closed = true;
 				runningSubagents.delete(runningId);
+				if (currentResult.sessionId) steerBySession.delete(currentResult.sessionId);
 				for (const request of pending.values()) request.reject(new Error("Subagent process closed"));
 				pending.clear();
 				if (killTimer) clearTimeout(killTimer);
@@ -370,6 +395,7 @@ export async function runSingleAgent(
 					cwd: effectiveCwd,
 					env: {
 						...process.env,
+						PI_SUBAGENT_DEPTH: String(depth),
 						PI_PERMISSIONS_ROOT: agent.source === "project" ? canonicalCwd(effectiveCwd) : dispatchDefaults.permissionsRoot,
 						// principal is the declared agent (blank), so the child inherits its declaration's rules
 						PI_PERMISSION_AGENT: agent.name,

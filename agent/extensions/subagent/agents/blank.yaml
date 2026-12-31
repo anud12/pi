@@ -9,7 +9,6 @@
 # This folder's .gitignore tracks only `blank.yaml`, so your own example
 # agents stay local unless you un-ignore them.
 description: General-purpose blank agent
-model: local/192.168.1.10  # "provider/id" from agent/models.json
 
 # Permission rules derive the agent's tool set. Kinds:
 #   tool     -> a path glob plus the tool it grants (a name or a list of
@@ -34,7 +33,7 @@ permissions:
   - { kind: tool, tool: browser,  action: allow }
   # command execution (no command rules = default deny; "**" allows all)
   - { kind: command, tool: bash,    command: "**", path: "/**", action: allow }
-  - { kind: command, tool: command, command: "**", path: "/**", action: allow }
+  # - { kind: command, tool: command, command: "**", path: "/**", action: allow }
   # delegation (add `path: "./**"` to scope it and `maxConcurrent: 4` to limit it)
   - { kind: subagent, agent: "blank", action: allow }
   # MCP servers are permission rules too: `name` is the server name and
@@ -43,9 +42,3 @@ permissions:
   # - { kind: mcp, name: example, action: allow, options: { command: python, args: [server.py] } }
 systemPrompt: |-
   General-purpose assistant
-  # Command execution
-
-  bash runs raw shell commands. For shell-free execution, prefer the
-  `command` tool: single {command, args, cwd} or pipeline
-  {steps: [{command, args}], cwd}. cwd is required; only permission-listed
-  commands run.

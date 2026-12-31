@@ -219,7 +219,11 @@ export function registerPermissions(pi: ExtensionAPI, getSelectedAgent: (ctx: Ex
     const root = process.env.PI_PERMISSIONS_ROOT || ctx.cwd;
     const input = event.input && typeof event.input === "object" && !Array.isArray(event.input) ? event.input as Record<string, unknown> : {};
     let requests: Request[];
-    if (event.toolName === "subagent") {
+    if (event.toolName === "subagent_join" || event.toolName.startsWith("subagent_list_")) {
+      // Joining a handle or listing this session's own tasks only reads from the
+      // in-session registry, so no permission rule applies.
+      return;
+    } else if (event.toolName === "subagent" || event.toolName === "subagent_call") {
       const tasks = Array.isArray(input.tasks) ? input.tasks : Array.isArray(input.chain) ? input.chain : [input];
       requests = tasks.map((item) => {
         const task = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : {};

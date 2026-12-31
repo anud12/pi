@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { StringEnum, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, CONFIG_DIR_NAME, type ExtensionAPI, getAgentDir, getMarkdownTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Box, type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { CONFIG_DIR_NAME, type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type Component, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentPermission, type AgentScope, discoverAgents, effectivePermissions, embeddedAgents } from "./agents.ts";
 import { syncAgentMcpServers } from "./mcp.ts";
@@ -14,31 +14,17 @@ function agentRules(agent: AgentConfig): AgentPermission[] {
 import { createLocalTrust, localTrustKey } from "./local-trust.ts";
 import { principalRules, registerPermissions, subagentDecision } from "./permissions.ts";
 import { registerAgentSelector } from "./selector.ts";
+import { getWatchTask, registerAsyncTools } from "./async.ts";
+import { buildNestedChat, subagentCallTasks } from "./chat.ts";
+import { openWatchOverlay, resolveSessionFile } from "./watch.ts";
 import { parseModelSpec } from "./model-spec.ts";
-import { listRunningSubagents, resolveAgent, runSingleAgent, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
+import { listRunningSubagents, resolveAgent, runSingleAgent, MAX_SUBAGENT_DEPTH, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { mapWithAgentLimits } from "./concurrency.ts";
 import { formatUsageStats, formatToolCall, formatSessionInfo, getFinalOutput, isFailedResult, getFailureSummary, getResultOutput, truncateParallelOutput, truncateModelOutput, getDisplayItems, type UsageStats, type SingleResult, type SubagentDetails, type DisplayItem } from "./results.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
-
-/** Task strings of a subagent tool call's arguments (single, parallel, or chain). */
-function subagentCallTasks(args: Record<string, unknown>): string[] {
-	const tasks: string[] = [];
-	if (typeof args.task === "string") tasks.push(args.task);
-	for (const key of ["tasks", "chain"] as const) {
-		const list = args[key];
-		if (Array.isArray(list)) {
-			for (const item of list) {
-				if (item && typeof item === "object" && typeof (item as { task?: unknown }).task === "string") {
-					tasks.push((item as { task: string }).task);
-				}
-			}
-		}
-	}
-	return tasks;
-}
 
 /** The available agent names. */
 function describeAvailable(agents: AgentConfig[]): string {
@@ -76,6 +62,15 @@ function autoExpand(): boolean {
 /** Whether each child process gets a persisted session (its id can then be inspected or resumed later). */
 function persistSessions(): boolean {
 	return readSettings().persistSessions !== false;
+}
+
+/**
+ * Whether the blocking subagent tool (single/parallel/chain) is registered.
+ * The async split (subagent_call + subagent_join) is the default; set
+ * "syncTool": true in settings.json to re-enable the old one-shot tool.
+ */
+function syncToolEnabled(): boolean {
+	return readSettings().syncTool === true;
 }
 
 /** Mirror Pi's own hideThinkingBlock setting (global, then project override) for the nested chat. */
@@ -170,6 +165,36 @@ export default function (pi: ExtensionAPI) {
 			delegated ? embeddedAgents().find((agent) => agent.name === delegated) : getSelectedAgent(),
 		);
 	});
+	// A watch window is launched with PI_SUBAGENT_WATCH set (see watch.ts);
+	// open the live feed overlay automatically once the session is up.
+	pi.on("session_start", (_event, ctx) => {
+		const watch = process.env.PI_SUBAGENT_WATCH;
+		if (!watch) return;
+		setTimeout(() => {
+			const sessionFile = resolveSessionFile(ctx.cwd, watch);
+			if (!sessionFile) return;
+			void openWatchOverlay(ctx, { sessionFile, label: path.basename(sessionFile) }).catch(() => {});
+		}, 300);
+	});
+	// Watch any subagent session live in this window: /subwatch <handle|session-id|path>.
+	pi.registerCommand("subwatch", {
+		description: "Watch a subagent session live: /subwatch <handle|session-id|session-file>",
+		handler: async (args, ctx) => {
+			const target = args.trim();
+			if (!target) {
+				ctx.ui.notify("usage: /subwatch <handle|session-id|session-file>", "info");
+				return;
+			}
+			const task = getWatchTask(target);
+			const sessionFile = task?.sessionFile ?? resolveSessionFile(ctx.cwd, target);
+			if (!sessionFile) {
+				ctx.ui.notify(`No session file found for "${target}"`, "error");
+				return;
+			}
+			const label = task ? `${target} · ${task.agent}` : path.basename(sessionFile);
+			await openWatchOverlay(ctx, { sessionFile, label });
+		},
+	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		syncAgentMcpServers(pi, getSelectedAgent());
 		try {
@@ -201,6 +226,11 @@ export default function (pi: ExtensionAPI) {
 						? `command tool: only these command selectors may run; anything else is denied: ${[...globs].join(", ")}. Pipelines pass steps=[{command, args}]; cwd is required.`
 						: "command tool: no commands are allowed for this agent yet (default deny). Pipelines pass steps=[{command, args}]; cwd is required.";
 			}
+			// A child at max depth has no subagent tools; don't advertise delegation.
+			if (Number(process.env.PI_SUBAGENT_DEPTH ?? "0") >= MAX_SUBAGENT_DEPTH) {
+				delete event.systemPromptOptions.sections.available_agents;
+				return;
+			}
 			const discovery = await discoverAgents(ctx.cwd, "both");
 			// Only the agents the current principal may actually delegate to are
 			// listed; each name is decided individually, expanding "*" wildcards.
@@ -214,11 +244,17 @@ export default function (pi: ExtensionAPI) {
 			if (!lines.length) {
 				sections.available_agents = discovery.projectAgentsDir
 					? `Available subagents: none delegatable yet. A .pi_local package exists (${discovery.projectAgentsDir}); its agents join the list after project code approval.`
-					: "Available subagents: none. The subagent tool has no agents to invoke in this project.";
+					: "Available subagents: none. The subagent tools have no agents to invoke in this project.";
 				return;
 			}
 			let text = [
-				"Delegate tasks with the subagent tool. These agents are currently delegatable (wildcard permission rules are applied per name):",
+				"Delegate tasks with the subagent tools:",
+				...(syncToolEnabled() ? ["- subagent: blocks until done. Modes: single (agent + task), parallel (tasks array), chain (sequential, {previous} placeholder)."] : []),
+				"- subagent_call: starts one child asynchronously and returns immediately with a handle (sa-N) and the child's session id. Non-blocking: use it to fan out long tasks, then do other work.",
+				"- subagent_join { handle }: the lock operation — blocks until that child settles and returns its result. Re-joining replays the cached result; wait: false polls the status instead. Cancelling the join does not kill the child.",
+				"- subagent_list_running / subagent_list_completed / subagent_list_failed / subagent_list_aborted: one per status; each lists this session's started tasks (handle, agent, task, elapsed time, session id).",
+				"The async handles live in this session only; join or list them before the session ends.",
+				"These agents are currently delegatable (wildcard permission rules are applied per name):",
 				...lines,
 			].join("\n");
 			if (discovery.projectAgentsDir) {
@@ -236,7 +272,13 @@ export default function (pi: ExtensionAPI) {
 		const details = event.details as SubagentDetails | undefined;
 		if (details?.isError) return { isError: true };
 	});
+	// Async split: subagent_call starts a child and returns a handle immediately;
+	// subagent_join blocks on that handle and returns the result.
+	registerAsyncTools(pi, { authorize, persistSessions });
 
+	// The blocking one-shot tool is legacy: registered only when settings.json
+	// opts back in with "syncTool": true.
+	if (syncToolEnabled()) {
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
@@ -666,105 +708,10 @@ export default function (pi: ExtensionAPI) {
 				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 			}
 
-			const mdTheme = getMarkdownTheme();
-
-			// Nested-chat rendering: the child's transcript inside the result box,
-			// matryoshka-style — every message rendered like its implicit counterpart
-			// in the main chat: a user bubble for the task, plain assistant markdown
-			// turns, and each tool call with its result in a background-colored box
-			// (toolPendingBg / toolSuccessBg / toolErrorBg), like the tool-execution
-			// components.
-			const CHAT_PAD = 2;
-			const MAX_NESTED_CHAT_DEPTH = 3;
-			// Render one nested child's header, its chat, and its usage line.
-			const renderNested = (child: SingleResult, depth: number): Component[] => {
-				const icon = isFailedResult(child) ? "✗" : child.status === "completed" ? "✓" : "⏳";
-				const out: Component[] = [new Spacer(1)];
-				out.push(new Text(theme.fg("muted", `─── ${child.agent} ${icon}${child.sessionId ? ` ${child.sessionId}` : ""} ───`), CHAT_PAD, 0));
-				out.push(...buildChat(child, depth + 1));
-				const childUsage = formatUsageStats(child.usage, child.model, child.elapsedMs);
-				if (childUsage) out.push(new Text(theme.fg("dim", childUsage), CHAT_PAD, 0));
-				return out;
-			};
-			const buildChat = (r: SingleResult, depth = 0): Component[] => {
-				const chat: Component[] = [new UserMessageComponent(r.task, mdTheme, CHAT_PAD)];
-				const resultsByCallId = new Map<string, ToolResultMessage>();
-				for (const msg of r.messages) {
-					if (msg.role === "toolResult") resultsByCallId.set(msg.toolCallId, msg as ToolResultMessage);
-				}
-				for (const msg of r.messages) {
-					if (msg.role !== "assistant") continue;
-					const assistant = msg as AssistantMessage;
-					chat.push(new AssistantMessageComponent(assistant, hideThinkingBlocks(), mdTheme, undefined, CHAT_PAD));
-					for (const part of assistant.content) {
-						if (part.type !== "toolCall") continue;
-						const callLine = new Text(
-							theme.fg("muted", "→ ") + formatToolCall(part.name, part.arguments, theme.fg.bind(theme), true),
-							0,
-							0,
-						);
-						const result = resultsByCallId.get(part.id);
-						const nestedResults = result?.toolName === "subagent" ? (result.details as SubagentDetails | undefined)?.results : undefined;
-						const canRecurse = !!nestedResults && nestedResults.length > 0 && depth < MAX_NESTED_CHAT_DEPTH;
-						// Live: the child's own subagent call is still running; unfold the
-						// progress it forwards as it streams.
-						const liveChildren = !result && r.progress?.length
-							? r.progress.filter((entry) => subagentCallTasks(part.arguments).includes(entry.task))
-							: [];
-						if (canRecurse || liveChildren.length > 0) {
-							chat.push(new Spacer(1), callLine);
-							for (const child of canRecurse ? nestedResults! : liveChildren) {
-								chat.push(...renderNested(child, depth));
-							}
-							continue;
-						}
-						const bgFn = (text: string) =>
-							theme.bg(!result ? "toolPendingBg" : result.isError ? "toolErrorBg" : "toolSuccessBg", text);
-						const box = new Box(1, 0, bgFn);
-						box.addChild(callLine);
-						if (result) {
-							const lines = result.content
-								.filter((part) => part.type === "text")
-								.map((part) => (part as { text: string }).text.trim())
-								.filter(Boolean)
-								.join("\n")
-								.split("\n")
-								.filter((line) => line.trim());
-							// Fallback for nested subagent results without usable details:
-							// keep more of the returned summary so it stays readable.
-							const nested = result.toolName === "subagent";
-							const maxLines = nested ? 30 : 2;
-							const lineCap = nested ? 160 : 100;
-							const shown = lines.slice(0, maxLines);
-							const color = result.isError ? "error" : "muted";
-							const clip = (line: string) => (line.length > lineCap ? `${line.slice(0, lineCap - 3)}...` : line);
-							if (nested) {
-								shown.forEach((line, index) => {
-									const text = index === 0 ? `↩ ${line}` : line;
-									box.addChild(new Text(theme.fg(color, clip(text)), 0, 0));
-								});
-							} else {
-								const preview = shown.map(clip).join(" · ");
-								const extra = lines.length > shown.length ? ` (+${lines.length - shown.length} lines)` : "";
-								box.addChild(
-									new Text(
-										theme.fg(color, `${result.isError ? "✗" : "↩"} ${preview || "(empty)"}${extra}`),
-										0,
-										0,
-									),
-								);
-							}
-							if (nested && lines.length > maxLines) {
-								box.addChild(new Text(theme.fg("muted", `(+${lines.length - maxLines} more lines)`), 0, 0));
-							}
-						} else {
-							box.addChild(new Text(theme.fg("muted", "\u23f3 (waiting for result...)"), 0, 0));
-						}
-						chat.push(new Spacer(1), box);
-					}
-				}
-				return chat;
-			};
+			// Nested-chat rendering (shared with the watch overlay): the child's
+			// transcript inside the result box, rendered like the main chat.
+			const buildChat = (r: SingleResult, depth = 0): Component[] =>
+				buildNestedChat(r, theme, { hideThinking: hideThinkingBlocks(), depth });
 
 			const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
 				const toShow = limit ? items.slice(-limit) : items;
@@ -1033,5 +980,6 @@ export default function (pi: ExtensionAPI) {
 			return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 		},
 	});
+	}
 
 }

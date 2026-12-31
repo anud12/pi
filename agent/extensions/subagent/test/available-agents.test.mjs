@@ -84,8 +84,9 @@ test("a wildcard subagent rule is expanded into concrete delegatable names", asy
 	assert.match(text, /- blank \(user\): General-purpose blank agent — delegatable/);
 	assert.match(text, /- project-inspect \(user\)/);
 	assert.match(text, /- root-helper \(project\): Root helper agent from the project yaml — delegatable/);
-	// Only delegatable agents are written; nothing else appears.
-	for (const line of text.split("\n").filter((line) => line.startsWith("- ") && line.includes("("))) {
+	// Only delegatable agents are written; nothing else appears. Agent entries look like
+	// "- name (source): ..."; other "- " lines (tool documentation) are exempt.
+	for (const line of text.split("\n").filter((line) => /^- \S+ \((?:user|project|both)\):/.test(line))) {
 		assert.match(line, / — delegatable( \(asks approval\))?$/);
 	}
 	assert.doesNotMatch(text, /not delegatable/);
