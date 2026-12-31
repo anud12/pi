@@ -68,7 +68,7 @@ test("mirrors peer entries, skips own/local/non-message entries", { timeout: 200
 	}
 });
 
-test("mirrors entries appended in a later cycle (pending re-check)", { timeout: 20000 }, async (t) => {
+test("mirrors entries appended in a later cycle (event-driven wake)", { timeout: 20000 }, async (t) => {
 	const { dir, file, sent, handlers } = await setup();
 	t.after(() => {
 		handlers.session_shutdown?.[0]?.();

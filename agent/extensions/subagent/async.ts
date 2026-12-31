@@ -18,6 +18,7 @@ import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
 import { resolveAgent, runSingleAgent, steerSession, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { listRunningRecords, publishRunning, retractRunning } from "./registry.ts";
+import { watchAndTick } from "./tail.ts";
 import { openWatchWindow, resolveSessionFile, stateFilePath, steerFilePath } from "./watch.ts";
 import {
 	formatSessionInfo,
@@ -135,7 +136,7 @@ function startMailboxBridge(task: AsyncTask): () => void {
 	let offset = 0;
 	const pending: string[] = [];
 	const startedAt = Date.now();
-	const timer = setInterval(() => {
+	const tick = () => {
 		const sessionFile = task.snapshot.sessionFile;
 		const sessionId = task.snapshot.sessionId;
 		if (!sessionFile || !sessionId) return;
@@ -168,9 +169,19 @@ function startMailboxBridge(task: AsyncTask): () => void {
 		} else if (Date.now() - startedAt >= 120_000) {
 			pending.length = 0;
 		}
-	}, 750);
+	};
+	// Event-driven: mailbox writes wake the bridge immediately; the fallback
+	// interval only covers missed events and retries pending messages.
+	const stopTail = watchAndTick(
+		() => {
+			const file = task.snapshot.sessionFile;
+			return file ? steerFilePath(file) : undefined;
+		},
+		tick,
+		1000,
+	);
 	return () => {
-		clearInterval(timer);
+		stopTail();
 		// Publish the final status for open watch overlays and clean up the mailbox.
 		const sessionFile = task.snapshot.sessionFile;
 		if (!sessionFile) return;

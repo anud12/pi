@@ -21,6 +21,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Container, matchesKey, ScrollView, truncateToWidth, type TuiMouseEvent, type TuiMouseEventResult, visibleWidth } from "@earendil-works/pi-tui";
 import { buildNestedChat, type ChatTheme } from "./chat.ts";
+import { watchAndTick } from "./tail.ts";
 import type { SingleResult } from "./results.ts";
 
 /** Mailbox the owning pi process polls to forward steering messages to the child. */
@@ -224,11 +225,12 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 				tui.requestRender();
 			};
 
-			const timer = setInterval(poll, 500);
-			poll();
+			// Event-driven tail: session appends wake the overlay immediately;
+			// the fallback interval only covers missed filesystem events.
+			const stopTail = watchAndTick(() => target.sessionFile, poll, 1500);
 
 			const finish = () => {
-				clearInterval(timer);
+				stopTail();
 				done(undefined);
 			};
 

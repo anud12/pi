@@ -5,9 +5,12 @@
  * Each window tails its session file. Entries appended by *another* process
  * (not yet in the local session manager) are re-sent locally as a custom
  * message rendered with the real chat components, so both windows show the
- * same conversation — including each window's own user messages. Mirror
- * messages are tagged with a custom type and skipped on the tailing side, so
- * mirrored content never bounces back (loop-safe in any number of windows).
+ * same conversation — including each window's own user messages. Local
+ * writes land in the session manager synchronously with their file append,
+ * so an entry missing from the manager at tick time came from a peer.
+ * Mirror messages are tagged with a custom type and skipped on the tailing
+ * side, so mirrored content never bounces back (loop-safe in any number of
+ * windows).
  *
  * Granularity is per session entry: user messages, assistant messages (on
  * completion — streaming tokens live in the owner's buffer), and tool
@@ -21,9 +24,9 @@ import {
 	type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
+import { watchAndTick } from "../subagent/tail.ts";
 
 const MIRROR_TYPE = "session-mirror";
-const POLL_MS = 400;
 
 type MirrorPayload =
 	| { kind: "user"; text: string }
@@ -53,7 +56,7 @@ const summaryOf = (payload: MirrorPayload): string => {
 };
 
 export default function (pi: ExtensionAPI) {
-	let timer: ReturnType<typeof setInterval> | undefined;
+	let stopTail: (() => void) | undefined;
 	let byteOffset = 0;
 	let partial = "";
 
@@ -71,20 +74,12 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		if (timer) clearInterval(timer);
+		stopTail?.();
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;
 		byteOffset = fs.existsSync(file) ? fs.statSync(file).size : 0;
 		partial = "";
 		const mirroredIds = new Set<string>();
-		const pending = new Map<string, MirrorEntry>();
-
-		const mirror = (entry: MirrorEntry): void => {
-			const payload = toPayload(entry);
-			if (!payload) return;
-			mirroredIds.add(entry.id);
-			pi.sendMessage({ customType: MIRROR_TYPE, content: summaryOf(payload), display: true, details: payload }, { triggerTurn: false });
-		};
 
 		const poll = () => {
 			let size: number;
@@ -93,20 +88,6 @@ export default function (pi: ExtensionAPI) {
 			} catch {
 				return;
 			}
-			const known = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
-
-			// Re-check entries seen on a previous cycle: if they are still not in
-			// the local session manager, they came from another window → mirror.
-			// (Local writes land in the manager right away and get pruned here.)
-			for (const [id, entry] of [...pending]) {
-				if (known.has(id)) {
-					pending.delete(id);
-					continue;
-				}
-				pending.delete(id);
-				mirror(entry);
-			}
-
 			if (size <= byteOffset) return;
 			const fd = fs.openSync(file, "r");
 			const buffer = Buffer.alloc(size - byteOffset);
@@ -117,6 +98,7 @@ export default function (pi: ExtensionAPI) {
 			const lines = text.split("\n");
 			partial = lines.pop() ?? "";
 
+			const known = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
 			for (const line of lines) {
 				if (!line.trim()) continue;
 				let entry: MirrorEntry;
@@ -134,20 +116,20 @@ export default function (pi: ExtensionAPI) {
 					mirroredIds.add(entry.id);
 					continue;
 				}
-				// First sighting of an unknown entry: wait one cycle before mirroring.
-				pending.set(entry.id, entry);
+				// Local writes land in the session manager synchronously with
+				// their file append, so a missing entry here came from a peer.
+				mirroredIds.add(entry.id);
+				pi.sendMessage({ customType: MIRROR_TYPE, content: summaryOf(payload), display: true, details: payload }, { triggerTurn: false });
 			}
 		};
 
-		timer = setInterval(poll, POLL_MS);
-		// Never hold the process open on account of mirroring.
-		timer.unref?.();
-		poll();
+		// Event-driven tail; the fallback interval only covers missed events.
+		stopTail = watchAndTick(() => file, poll, 1500);
 	});
 
 	pi.on("session_shutdown", async () => {
-		if (timer) clearInterval(timer);
-		timer = undefined;
+		stopTail?.();
+		stopTail = undefined;
 	});
 }
 
