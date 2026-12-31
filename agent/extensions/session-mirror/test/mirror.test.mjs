@@ -60,9 +60,10 @@ test("mirrors peer entries, skips own/local/non-message entries", { timeout: 200
 	);
 
 	await new Promise((r) => setTimeout(r, 1300));
+	// toolResult updates the assistant's tool box in place — no chat item.
 	assert.deepEqual(
 		sent.map((m) => m.details?.kind),
-		["user", "assistant", "toolResult"],
+		["user", "assistant"],
 	);
 	assert.equal(sent[0].customType, "session-mirror");
 	assert.equal(sent[0].display, true);
@@ -72,6 +73,77 @@ test("mirrors peer entries, skips own/local/non-message entries", { timeout: 200
 		const component = renderers[msg.customType]?.(msg, { expanded: false, outputPad: 0 }, theme);
 		assert.ok(component, `renderer missing for ${msg.details?.kind}`);
 		assert.ok(component.render(80).length > 0);
+	}
+});
+
+test("tool results update the assistant's tool box in place, no duplicate item", { timeout: 20000 }, async (t) => {
+	const { dir, file, sent, renderers, handlers } = await setup();
+	t.after(() => {
+		handlers.session_shutdown?.[0]?.();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	fs.appendFileSync(
+		file,
+		JSON.stringify({
+			id: "a1",
+			type: "message",
+			message: { role: "assistant", content: [{ type: "text", text: "x" }, { type: "toolCall", id: "tc9", name: "bash", arguments: {} }], stopReason: "toolUse" },
+		}) + "\n",
+	);
+	await new Promise((r) => setTimeout(r, 700));
+	assert.deepEqual(
+		sent.map((m) => m.details?.kind),
+		["assistant"],
+	);
+	const theme = { fg: (_c, t) => t, bg: (_c, t) => t };
+	const component = renderers["session-mirror"](sent[0], { expanded: false, outputPad: 1 }, theme);
+	assert.ok(component.render(80).length > 0);
+
+	// The result arrives after the tool box rendered: in-place update only.
+	fs.appendFileSync(
+		file,
+		JSON.stringify({ id: "r1", type: "message", message: { role: "toolResult", toolName: "bash", toolCallId: "tc9", content: [{ type: "text", text: "done" }] } }) + "\n",
+	);
+	await new Promise((r) => setTimeout(r, 700));
+	assert.deepEqual(
+		sent.map((m) => m.details?.kind),
+		["assistant"],
+	);
+});
+
+test("readMirrorSettings honors user and trusted project settings", async () => {
+	const { readMirrorSettings } = await import("../index.ts");
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-settings-"));
+	const userFile = path.join(dir, "user.json");
+	const projectFile = path.join(dir, "project.json");
+	fs.writeFileSync(
+		userFile,
+		JSON.stringify({ hideThinkingBlock: true, terminal: { showImages: false, imageWidthCells: 40 }, markdown: { codeBlockIndent: "\t" }, outputPad: 0 }),
+	);
+	fs.writeFileSync(projectFile, JSON.stringify({ hideThinkingBlock: false }));
+
+	const trusted = readMirrorSettings(userFile, projectFile, true);
+	assert.equal(trusted.hideThinkingBlock, false); // project override
+	assert.equal(trusted.showImages, false);
+	assert.equal(trusted.imageWidthCells, 40);
+	assert.equal(trusted.codeBlockIndent, "\t");
+	assert.equal(trusted.outputPad, 0);
+
+	const untrusted = readMirrorSettings(userFile, projectFile, false);
+	assert.equal(untrusted.hideThinkingBlock, true); // project ignored
+
+	const missing = readMirrorSettings(path.join(dir, "nope.json"), undefined, false);
+	assert.deepEqual(missing, { hideThinkingBlock: false, showImages: true, imageWidthCells: 60, codeBlockIndent: "  ", outputPad: 1 });
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("preloads built-in tool renderers so boxes match the main chat", async () => {
+	const { getToolRenderers } = await import("../index.ts");
+	// The preload is async; give it a moment.
+	await new Promise((r) => setTimeout(r, 300));
+	const renderers = getToolRenderers();
+	for (const name of ["read", "bash", "edit", "write", "grep", "ls"]) {
+		assert.ok(renderers[name]?.renderCall || renderers[name]?.renderResult, `${name} renderers`);
 	}
 });
 

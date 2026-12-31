@@ -19,15 +19,19 @@
  * arrives. Compaction/label/branch entries are skipped.
  */
 import * as fs from "node:fs";
+import * as path from "node:path";
 import {
 	AssistantMessageComponent,
 	ToolExecutionComponent,
 	UserMessageComponent,
+	getAgentDir,
 	getMarkdownTheme,
 	type ExtensionAPI,
 	type ToolExecutionOptions,
+	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component, type TUI } from "@earendil-works/pi-tui";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { watchAndTick } from "../subagent/tail.ts";
 
 const MIRROR_TYPE = "session-mirror";
@@ -38,6 +42,79 @@ const toolResults = new Map<string, unknown>();
 const MAX_PENDING_TOOLS = 200;
 /** The message renderer gets no TUI; tool components only call requestRender. */
 const uiStub = { requestRender: () => {} } as unknown as TUI;
+
+/** Display settings the mirror reads from pi's settings files. */
+export interface MirrorSettings {
+	hideThinkingBlock: boolean;
+	showImages: boolean;
+	imageWidthCells: number;
+	codeBlockIndent: string;
+	outputPad: number;
+}
+
+const SETTINGS_DEFAULTS: MirrorSettings = { hideThinkingBlock: false, showImages: true, imageWidthCells: 60, codeBlockIndent: "  ", outputPad: 1 };
+
+/**
+ * Read the display settings the main chat honors: user settings, then the
+ * project settings when the project is trusted. Mirrors the SettingsManager
+ * getters for hideThinkingBlock, terminal.showImages/imageWidthCells,
+ * outputPad and markdown.codeBlockIndent.
+ */
+export const readMirrorSettings = (userFile: string, projectFile: string | undefined, projectTrusted: boolean): MirrorSettings => {
+	const settings: MirrorSettings = { ...SETTINGS_DEFAULTS };
+	const files = projectTrusted && projectFile ? [userFile, projectFile] : [userFile];
+	for (const file of files) {
+		let raw: unknown;
+		try {
+			raw = JSON.parse(fs.readFileSync(file, "utf8"));
+		} catch {
+			continue;
+		}
+		const s = raw as Record<string, unknown> | null;
+		if (!s || typeof s !== "object") continue;
+		if (typeof s.hideThinkingBlock === "boolean") settings.hideThinkingBlock = s.hideThinkingBlock;
+		const terminal = s.terminal as Record<string, unknown> | undefined;
+		if (terminal) {
+			if (typeof terminal.showImages === "boolean") settings.showImages = terminal.showImages;
+			const width = terminal.imageWidthCells;
+			if (typeof width === "number" && Number.isFinite(width)) settings.imageWidthCells = Math.max(1, Math.floor(width));
+		}
+		if (typeof s.outputPad === "number") settings.outputPad = s.outputPad === 0 ? 0 : 1;
+		const markdown = s.markdown as Record<string, unknown> | undefined;
+		if (markdown && typeof markdown.codeBlockIndent === "string") settings.codeBlockIndent = markdown.codeBlockIndent;
+	}
+	return settings;
+};
+
+/** Current display settings, refreshed on session_start. */
+let mirrorSettings: MirrorSettings = { ...SETTINGS_DEFAULTS };
+
+/**
+ * Built-in tool renderers (the diff box for `edit`, output boxes for
+ * `bash`/`read`, …), keyed by tool name. ToolExecutionComponent no longer
+ * looks them up itself and the package root does not export them, so they
+ * are preloaded through a file-URL import (which bypasses the exports map)
+ * from the installed package directory. Rendering falls back to the generic
+ * presentation until the preload resolves.
+ */
+let toolRenderers: Record<string, ToolRenderers | undefined> = {};
+
+/** Test/debug hook: the preloaded built-in renderers by tool name. */
+export const getToolRenderers = (): Record<string, ToolRenderers | undefined> => toolRenderers;
+
+const preloadToolRenderers = async (): Promise<void> => {
+	try {
+		const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+		const pkgRoot = path.resolve(path.dirname(entry), "..");
+		const mod = (await import(pathToFileURL(path.join(pkgRoot, "dist/core/tools/renderers/index.js")).href)) as {
+			createAllToolRenderers: () => Record<string, ToolRenderers>;
+		};
+		toolRenderers = mod.createAllToolRenderers();
+	} catch {
+		/* generic rendering fallback */
+	}
+};
+void preloadToolRenderers();
 /** Widget key + stream side-channel (<session>.stream.json). */
 const STREAM_WIDGET = "session-mirror-stream";
 const STREAM_THROTTLE_MS = 150;
@@ -114,13 +191,16 @@ export default function (pi: ExtensionAPI) {
 	pi.registerMessageRenderer(MIRROR_TYPE, (message, options, theme) => {
 		const payload = message.details as MirrorPayload | undefined;
 		if (!payload) return undefined;
-		const markdownTheme = getMarkdownTheme();
+		// Same markdown theme the main chat uses (settings-aware indent).
+		const markdownTheme = { ...getMarkdownTheme(), codeBlockIndent: mirrorSettings.codeBlockIndent };
 		if (payload.kind === "user") return new UserMessageComponent(payload.text, markdownTheme, options.outputPad);
 		if (payload.kind === "assistant") {
 			// Mirror the main chat: assistant text plus one tool component per
 			// toolCall block; results update those components in place.
 			const container = new Container();
-			container.addChild(new AssistantMessageComponent(payload.message as never, false, markdownTheme, undefined, options.outputPad));
+			container.addChild(
+				new AssistantMessageComponent(payload.message as never, mirrorSettings.hideThinkingBlock, markdownTheme, undefined, options.outputPad),
+			);
 			const content = (payload.message as { content?: unknown }).content;
 			if (Array.isArray(content)) {
 				for (const block of content) {
@@ -130,11 +210,19 @@ export default function (pi: ExtensionAPI) {
 						call.name ?? "",
 						call.id ?? "",
 						call.arguments,
-						{ outputPad: options.outputPad } as ToolExecutionOptions,
-						undefined,
+						{
+							showImages: mirrorSettings.showImages,
+							imageWidthCells: mirrorSettings.imageWidthCells,
+							outputPad: options.outputPad,
+						} as ToolExecutionOptions,
+						// Same built-in renderers the main chat uses (edit diffs,
+						// bash/read output boxes), so boxes look identical.
+						toolRenderers[call.name ?? ""] ?? undefined,
 						uiStub,
 						lastCwd,
 					);
+					// Collapsed like the main chat unless verbose/expanded.
+					component.setExpanded(options.expanded);
 					// Rebuilds re-run the renderer: re-apply stored results (and
 					// aborted/error stops) so the box stays identical across them.
 					const stored = toolResults.get(call.id ?? "");
@@ -191,7 +279,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		stopTail?.();
-		lastCwd = ctx.cwd;
+		lastCwd = ctx.cwd || process.cwd();
+		const agentDir = getAgentDir() || process.cwd();
+		mirrorSettings = readMirrorSettings(
+			path.join(agentDir, "settings.json"),
+			path.join(lastCwd, ".pi", "settings.json"),
+			ctx.isProjectTrusted ? ctx.isProjectTrusted() : false,
+		);
 		pendingTools.clear();
 		toolResults.clear();
 		const file = ctx.sessionManager.getSessionFile();
@@ -238,6 +332,14 @@ export default function (pi: ExtensionAPI) {
 					if (component) {
 						if (id) toolResults.set(id, entry.message);
 						component.updateResult(entry.message as never);
+						mirroredIds.add(entry.id);
+						continue;
+					}
+					// The assistant message may not have rendered yet (same poll
+					// batch): remember the result so its tool box applies it when
+					// it renders, instead of adding a duplicate preview box.
+					if (id) {
+						toolResults.set(id, entry.message);
 						mirroredIds.add(entry.id);
 						continue;
 					}
@@ -289,7 +391,13 @@ export default function (pi: ExtensionAPI) {
 					STREAM_WIDGET,
 					(tui) =>
 						new TailClamp(
-							new AssistantMessageComponent(message as never, false, getMarkdownTheme(), undefined, 0),
+							new AssistantMessageComponent(
+								message as never,
+								mirrorSettings.hideThinkingBlock,
+								{ ...getMarkdownTheme(), codeBlockIndent: mirrorSettings.codeBlockIndent },
+								undefined,
+								mirrorSettings.outputPad,
+							),
 							// Reserve header, editor, footer and spacer rows.
 							() => Math.max(4, (tui?.terminal?.rows ?? 24) - 12),
 						),

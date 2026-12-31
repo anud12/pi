@@ -5,7 +5,12 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 ## Files
 
 - `index.ts`: tool registration and result rendering (based on Pi's bundled subagent example).
+- `async.ts`: the async split — `subagent_call` / `subagent_join`, the per-status listing tools, and the clickable result blocks.
 - `runner.ts`: subprocess execution and task scheduling.
+- `chat.ts`: shared nested-chat renderer (expanded tool results and the watch overlay).
+- `watch.ts`: in-window watch overlay and the resumed-session window launcher.
+- `registry.ts`: cross-process registry of running children (`running.ndjson`).
+- `tail.ts`: event-driven file-tail helper (`fs.watch` + fallback interval).
 - `results.ts`: result types and formatting helpers.
 - `permissions.ts`: deny-by-default tool, command, and subagent policy hooks; see [PERMISSIONS.md](PERMISSIONS.md).
 - `selector.ts`: `/agent` command for applying an agent to the current session.
@@ -13,9 +18,29 @@ A Pi extension providing the `subagent` tool and embedded agent definitions. Pi 
 - `agents/*.ts`: one file per embedded agent, containing its model, permission rules, and prompt.
 - `pi-local-sdk/`: independently installable `@acriha/pi-local` declaration helper and TypeScript types.
 - `examples/reviewer/`: example project containing a `.pi_local` package.
-- `settings.json`: set `autoExpand` to `true` to always expand subagent results, or `false` to follow Pi's normal expand/collapse control. Changes are read when results render.
+- `settings.json`: set `autoExpand` to `true` to always expand subagent results, or `false` to follow Pi's normal expand/collapse control. Changes are read when results render. Set `syncTool` to `true` to re-enable the old blocking `subagent` tool (off by default; see [Async tools](#async-tools)).
 
-While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view. Child extension UI prompts are cancelled rather than implicitly approved.
+While a subagent is running, press **Ctrl+Alt+G** to select a running task and send it a steering message. Steering is delivered before the child's next model request, after the current assistant turn and tool calls; it does not interrupt an executing tool. Expanded results show assistant messages and tool calls in order. Subagents close when their work settles; this shortcut is not a persistent separate chat view — for a live view see [watching and resuming](#watching-and-resuming). Child extension UI prompts are cancelled rather than implicitly approved.
+
+## Async tools
+
+The blocking `subagent` tool is now opt-in (`"syncTool": true` in `settings.json`). The default surface is:
+
+- `subagent_call` — spawns the child and returns immediately with a handle (`sa-N`) and the child's session id (~1ms).
+- `subagent_join` — the lock operation: blocks until the handle's child settles and returns its result. Joining again after completion replays the cached result; `wait: false` polls the current status without locking. A cancelled join leaves the child running.
+- `subagent_list_running` / `_completed` / `_failed` / `_aborted` — one listing tool per status, no arguments.
+
+Handles are session-local (up to 100 retained, oldest completed evicted). A shared registry (`running.ndjson` in the extension directory) makes running children discoverable from **other pi windows**, with dead-PID pruning; any window can watch, steer, or join any running child.
+
+Delegation is depth-capped: children of children of children (depth `MAX_SUBAGENT_DEPTH = 3`, tracked via `PI_SUBAGENT_DEPTH`) no longer receive the `subagent*` tools, which stops matryoshka cascades when a delegated agent re-delegates the same work.
+
+## Watching and resuming
+
+- **Click a result block**: the header of a `subagent_call` or `subagent_join` result is clickable; it opens the child's session in a **full resumed pi window** (`pi --session <id>` from the task's working directory), where you can read the whole transcript, steer, and keep working.
+- **`/subwatch <handle|session-id|session-file>`** — watch a child live *in the current window*: a bordered, window-confined overlay rendering the child's session with pi-style chat and the main chat's scroll behavior, plus a steer input. Esc closes the view without killing the child. A window launched with `PI_SUBAGENT_WATCH` set opens it automatically on `session_start`.
+- **Steering from any window**: steer messages are appended to a mailbox file (`<session>.jsonl.steer.ndjson`); the owner's bridge forwards them to the child (retried until accepted, up to two minutes) and publishes the settle state for open overlays.
+
+Live sibling viewing of a *resumed main session* (mirroring user messages, streaming, and tool calls between windows on one session) lives in the separate `session-mirror` extension — see [`../session-mirror/README.md`](../session-mirror/README.md).
 
 ## Nested-chat rendering
 
