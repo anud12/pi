@@ -37,6 +37,8 @@ import { watchAndTick } from "../subagent/tail.ts";
 const MIRROR_TYPE = "session-mirror";
 /** Tool components the mirror is waiting on a result for (like the main chat). */
 const pendingTools = new Map<string, ToolExecutionComponent>();
+/** Tool components shown live in the streaming widget while the owner composes them. */
+const streamTools = new Map<string, ToolExecutionComponent>();
 /** Tool results by toolCallId, so renderer rebuilds re-apply them. */
 const toolResults = new Map<string, unknown>();
 const MAX_PENDING_TOOLS = 200;
@@ -288,6 +290,7 @@ export default function (pi: ExtensionAPI) {
 		);
 		pendingTools.clear();
 		toolResults.clear();
+		streamTools.clear();
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;
 		byteOffset = fs.existsSync(file) ? fs.statSync(file).size : 0;
@@ -383,21 +386,60 @@ export default function (pi: ExtensionAPI) {
 				}
 				if (!snap?.streaming) {
 					ctx.ui.setWidget(STREAM_WIDGET, undefined);
+					streamTools.clear();
 					return;
 				}
 				if (!ctx.isIdle()) return;
 				const message = snap.message;
+				// Live tool boxes while the owner composes tool calls, mirroring
+				// the main chat's message_update handling: one component per
+				// toolCall block, updated in place as arguments stream in.
+				const content = (message as { content?: unknown }).content;
+				const liveIds = new Set<string>();
+				if (Array.isArray(content)) {
+					for (const block of content) {
+						if (typeof block !== "object" || !block || (block as { type?: string }).type !== "toolCall") continue;
+						const call = block as { id?: string; name?: string; arguments?: unknown };
+						const id = call.id ?? "";
+						liveIds.add(id);
+						const existing = streamTools.get(id);
+						if (existing) {
+							existing.updateArgs(call.arguments);
+							continue;
+						}
+						const component = new ToolExecutionComponent(
+							call.name ?? "",
+							id,
+							call.arguments,
+							{
+								showImages: mirrorSettings.showImages,
+								imageWidthCells: mirrorSettings.imageWidthCells,
+								outputPad: mirrorSettings.outputPad,
+							} as ToolExecutionOptions,
+							toolRenderers[call.name ?? ""] ?? undefined,
+							uiStub,
+							lastCwd,
+						);
+						streamTools.set(id, component);
+					}
+					for (const id of [...streamTools.keys()]) if (!liveIds.has(id)) streamTools.delete(id);
+				}
+				const body = new Container();
+				body.addChild(
+					new AssistantMessageComponent(
+						message as never,
+						mirrorSettings.hideThinkingBlock,
+						{ ...getMarkdownTheme(), codeBlockIndent: mirrorSettings.codeBlockIndent },
+						undefined,
+						mirrorSettings.outputPad,
+					),
+				);
+				for (const component of streamTools.values()) body.addChild(component);
 				ctx.ui.setWidget(
 					STREAM_WIDGET,
 					(tui) =>
 						new TailClamp(
-							new AssistantMessageComponent(
-								message as never,
-								mirrorSettings.hideThinkingBlock,
-								{ ...getMarkdownTheme(), codeBlockIndent: mirrorSettings.codeBlockIndent },
-								undefined,
-								mirrorSettings.outputPad,
-							),
+							body,
 							// Reserve header, editor, footer and spacer rows.
 							() => Math.max(4, (tui?.terminal?.rows ?? 24) - 12),
 						),

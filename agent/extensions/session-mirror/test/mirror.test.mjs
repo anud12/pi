@@ -111,6 +111,41 @@ test("tool results update the assistant's tool box in place, no duplicate item",
 	);
 });
 
+test("streaming widget shows live tool boxes while the owner composes them", { timeout: 20000 }, async (t) => {
+	const { dir, file, widgets, handlers } = await setup();
+	t.after(() => {
+		handlers.session_shutdown?.[0]?.();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const streamFile = `${file}.stream.json`;
+	const partial = (args) =>
+		JSON.stringify({
+			streaming: true,
+			message: {
+				role: "assistant",
+				content: [
+					{ type: "text", text: "writing now" },
+					{ type: "toolCall", id: "tc1", name: "write", arguments: args },
+				],
+			},
+		});
+	fs.writeFileSync(streamFile, partial({ path: "a.txt", content: "first" }));
+	await new Promise((r) => setTimeout(r, 500));
+	const factory = widgets.at(-1)?.content;
+	assert.ok(factory, "streaming widget set");
+	let text = factory({}).render(96).join("\n");
+	assert.ok(text.includes("write"), "tool box visible while composing");
+	// Arguments stream in: the same component updates in place.
+	fs.writeFileSync(streamFile, partial({ path: "a.txt", content: "first\nsecond\nthird" }));
+	await new Promise((r) => setTimeout(r, 500));
+	text = widgets.at(-1).content({}).render(96).join("\n");
+	assert.ok(text.includes("second"), "arguments update in place");
+	// Stream end clears the widget.
+	fs.writeFileSync(streamFile, JSON.stringify({ streaming: false, message: { role: "assistant", content: [], stopReason: "stop" } }));
+	await new Promise((r) => setTimeout(r, 500));
+	assert.equal(widgets.at(-1)?.content, undefined);
+});
+
 test("readMirrorSettings honors user and trusted project settings", async () => {
 	const { readMirrorSettings } = await import("../index.ts");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-settings-"));
