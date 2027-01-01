@@ -8,11 +8,9 @@
  * file next to the session file: the viewer appends JSON lines, the owning
  * pi process (which holds the child's RPC stdin) forwards them.
  *
- * openResumedSessionWindow spawns a new terminal window running
- * `pi --session <file>`: a full resumed pi instance on the child's session
- * (live via session-mirror, continuable). Clicking a subagent_call block
- * uses it; openWatchWindow (PI_SUBAGENT_WATCH → overlay in a new window)
- * is the fallback when no terminal launcher is known.
+ * Clicking a subagent_call block opens openWatchWindow: a new terminal
+ * window running pi with PI_SUBAGENT_WATCH set, where this extension
+ * opens the watch overlay for that session automatically.
  */
 
 import { spawn } from "node:child_process";
@@ -404,20 +402,6 @@ function spawnPiWindow(title: string, args: string[], env: NodeJS.ProcessEnv = p
 		/* fall through */
 	}
 	return false;
-}
-
-/**
- * Resume the subagent's session in a new terminal window: a full pi instance
- * on the child's session file (`pi --session <file>`), resumed in the
- * session's working directory. The sibling window shows the conversation
- * live (session-mirror mirrors appends and streaming) and can continue it.
- * Returns false when no terminal launcher is known.
- */
-export function openResumedSessionWindow(target: { sessionFile?: string; sessionId?: string; handle?: string }): boolean {
-	const value = target.sessionFile ?? target.sessionId;
-	if (!value) return false;
-	const title = `Pi ${target.handle ?? ""}`.trim();
-	return spawnPiWindow(title, ["--session", value]);
 }
 
 /**
