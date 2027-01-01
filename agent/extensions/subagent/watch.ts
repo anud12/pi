@@ -3,10 +3,12 @@
  *
  * openWatchOverlay tails a subagent's session .jsonl inside a fullscreen
  * overlay, rendering the transcript like a normal pi session (the shared
- * nested-chat renderer: user bubbles, assistant markdown, tool-call boxes)
- * and offers a steering input. Steering crosses processes through a mailbox
- * file next to the session file: the viewer appends JSON lines, the owning
- * pi process (which holds the child's RPC stdin) forwards them.
+ * nested-chat renderer: user bubbles, assistant markdown, tool-call boxes).
+ * While the child streams, its owner (the child process itself, via the
+ * session-mirror extension) writes throttled snapshots of the in-flight
+ * assistant message to a <session>.stream.json side-channel; the overlay
+ * renders that partial message as a live tail — streaming text and tool
+ * calls being composed — until the finished entry lands in the session file.
  *
  * Clicking a subagent_call block opens openWatchWindow: a new terminal
  * window running pi with PI_SUBAGENT_WATCH set, where this extension
@@ -23,6 +25,11 @@ import { Container, matchesKey, ScrollView, truncateToWidth, type TuiMouseEvent,
 import { buildNestedChat, type ChatTheme } from "./chat.ts";
 import { watchAndTick } from "./tail.ts";
 import type { SingleResult } from "./results.ts";
+
+/** Stream side-channel the owner's session-mirror extension writes (<session>.stream.json). */
+function streamPathOf(sessionFile: string): string {
+	return `${sessionFile}.stream.json`;
+}
 
 /** Mailbox the owning pi process polls to forward steering messages to the child. */
 export function steerFilePath(sessionFile: string): string {
@@ -142,11 +149,15 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 				messages: [] as Message[],
 				/** Index into messages the chat components were last built for. */
 				builtCount: -1,
-				input: "",
-				note: "",
 				byteOffset: 0,
 				partial: "",
 				settled: undefined as string | undefined,
+				/** Live in-flight assistant message from the stream side-channel. */
+				live: undefined as Message | undefined,
+				/** Serialized content of the last live snapshot (change detection). */
+				liveFingerprint: "",
+				/** Message count when the live partial was captured. */
+				liveBaseline: 0,
 			};
 			// The main chat's scroll component drives the body: wheel, keys,
 			// follow-end, and clamping all behave like the transcript.
@@ -170,7 +181,10 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 							? "aborted"
 							: "failed"
 					: "running";
-				const components = buildNestedChat(syntheticResult(task, state.messages, target.label, status), theme, {
+				// Append the live partial message so streaming text and tool
+				// calls being composed show as the chat tail.
+				const view = state.live ? [...state.messages, state.live] : state.messages;
+				const components = buildNestedChat(syntheticResult(task, view, target.label, status), theme, {
 					hideThinking: false,
 					depth: 0,
 				});
@@ -215,8 +229,35 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 				const settled = readState(target.sessionFile);
 				if (settled?.status && settled.status !== state.settled) {
 					state.settled = settled.status;
-					state.note = `child ${settled.status}`;
+					if (state.live) {
+						state.live = undefined;
+						state.liveFingerprint = "";
+					}
 					added = true;
+				}
+				// Live stream: the owner (the child process, via session-mirror)
+				// writes throttled snapshots of the in-flight assistant message
+				// to a side-channel file. Show it as a live tail until the
+				// finished message lands in the session file, or the child settles.
+				try {
+					const raw = fs.readFileSync(streamPathOf(target.sessionFile), "utf8");
+					const snap = raw ? (JSON.parse(raw) as { streaming?: boolean; message?: Message }) : undefined;
+					if (snap?.streaming && snap.message && state.settled === undefined) {
+						const fingerprint = JSON.stringify((snap.message as { content?: unknown }).content ?? "");
+						if (fingerprint !== state.liveFingerprint) {
+							state.liveFingerprint = fingerprint;
+							state.live = snap.message;
+							state.liveBaseline = state.messages.length;
+							added = true;
+						}
+					} else if (state.live && state.messages.length > state.liveBaseline) {
+						// The finished message is in the transcript now.
+						state.live = undefined;
+						state.liveFingerprint = "";
+						added = true;
+					}
+				} catch {
+					/* the side-channel may not exist yet */
 				}
 				if (added) {
 					rebuildChat();
@@ -232,19 +273,6 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 			const finish = () => {
 				stopTail();
 				done(undefined);
-			};
-
-			const sendInput = () => {
-				const message = state.input.trim();
-				state.input = "";
-				if (!message) return;
-				try {
-					sendSteerMessage(target.sessionFile, message);
-					state.note = "steered";
-				} catch (error) {
-					state.note = `steer failed: ${error instanceof Error ? error.message : String(error)}`;
-				}
-				invalidate();
 			};
 
 			const flattenChat = (width: number): string[] => {
@@ -272,7 +300,7 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 					const head = [
 						theme.fg(
 							"muted",
-							`${scroll.isFollowingEnd ? "tailing" : "scrolled"} · wheel/↑/↓ scroll · End tail · Enter steer · Esc close (child keeps running)`,
+							`${scroll.isFollowingEnd ? "tailing" : "scrolled"} · wheel/↑/↓ scroll · End tail · Esc close (child keeps running)`,
 						),
 					];
 					// Drive the shared scroll model: update its layout, then slice
@@ -284,9 +312,7 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 					const start = Math.min(Math.max(0, scroll.scrollTop), maxStart);
 					const body = chatLines.slice(start, start + bodyHeight());
 					while (body.length < bodyHeight()) body.push("");
-					const prompt = state.settled ? theme.fg("muted", "settled ›") : theme.fg("accent", "steer ›");
-					const foot = `${prompt} ${state.input}${state.note ? theme.fg("muted", `  (${state.note})`) : ""}`;
-					cachedLines = [top, ...head.map(frame), ...body.map(frame), frame(foot), bottom];
+					cachedLines = [top, ...head.map(frame), ...body.map(frame), bottom];
 					return cachedLines;
 				},
 
@@ -295,15 +321,6 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 					// kitty-protocol CSI u sequences); a raw "\x1b" comparison misses
 					// terminals that wrap the key in a sequence.
 					if (matchesKey(data, "escape") || data === "\x03") return finish();
-					if (data === "\r" || data === "\n") {
-						sendInput();
-						return;
-					}
-					if (data === "\x7f" || data === "\b") {
-						state.input = state.input.slice(0, -1);
-						invalidate();
-						return;
-					}
 					if (data === "\x1b[A") {
 						// Up: the scroll view starts from the bottom while tailing.
 						scroll.scrollBy(-3);
@@ -328,12 +345,8 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 						invalidate();
 						return;
 					}
-					// Printable characters (ignore other escape sequences).
-					if (/^[\x20-\x7e\u00a0-\uFFFF]+$/.test(data) && !data.startsWith("\x1b")) {
-						state.input += data;
-						state.note = "";
-						invalidate();
-					}
+					// Any other key (printable characters included) does nothing:
+					// the overlay is a pure view now.
 				},
 
 					handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
