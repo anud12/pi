@@ -36,7 +36,7 @@ Delegation is depth-capped: children of children of children (depth `MAX_SUBAGEN
 
 ## Watching and resuming
 
-- **Click a result block**: the header of a `subagent_call` or `subagent_join` result is clickable; it opens a **subwatch window** — a new pi window (launched with `PI_SUBAGENT_WATCH` set) that opens the live watch overlay for that session automatically.
+- **Click a result block**: the header of a `subagent_call` or `subagent_join` result is clickable; it opens the live watch overlay (subview) for that session **in the current window**.
 - **`/subwatch <handle|session-id|session-file>`** — watch a child live *in the current window*: a bordered, window-confined overlay rendering the child's session with pi-style chat and the main chat's scroll behavior. The overlay is a pure view (Esc closes it without killing the child), and it is **realtime**: while the child streams, it reads the owner's `<session>.stream.json` side-channel (written by `session-mirror` in the child process) and renders the in-flight assistant message as a live tail — streaming text and tool calls being composed. Steering happens elsewhere (Ctrl+Alt+G, or a mailbox file from any window). A window launched with `PI_SUBAGENT_WATCH` set opens the overlay automatically on `session_start`.
 - **Steering from any window**: steer messages are appended to a mailbox file (`<session>.jsonl.steer.ndjson`); the owner's bridge forwards them to the child (retried until accepted, up to two minutes) and publishes the settle state for open overlays.
 

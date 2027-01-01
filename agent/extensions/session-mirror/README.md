@@ -31,4 +31,4 @@ Display settings are read from pi's settings files (user, then project when trus
 ## Notes
 
 - Streaming text is live via the widget; the final assistant message still arrives as a mirrored entry when it completes.
-- Steering and joins from a sibling work through the `subagent` extension's mailbox/registry (see `../subagent/README.md`); clicking a `subagent_call` / `subagent_join` result header opens a subwatch window for the child session, which renders the same `<session>.stream.json` side-channel this extension writes as a live overlay tail.
+- Steering and joins from a sibling work through the `subagent` extension's mailbox/registry (see `../subagent/README.md`); clicking a `subagent_call` / `subagent_join` result header opens the live watch overlay for the child session in the current window, which renders the same `<session>.stream.json` side-channel this extension writes as a live overlay tail.

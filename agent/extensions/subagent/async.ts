@@ -19,7 +19,7 @@ import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
 import { resolveAgent, runSingleAgent, steerSession, type DispatchDefaults, type OnUpdateCallback } from "./runner.ts";
 import { listRunningRecords, publishRunning, retractRunning } from "./registry.ts";
 import { watchAndTick } from "./tail.ts";
-import { openWatchWindow, resolveSessionFile, stateFilePath, steerFilePath } from "./watch.ts";
+import { openWatchOverlay, resolveSessionFile, stateFilePath, steerFilePath } from "./watch.ts";
 import {
 	formatSessionInfo,
 	getFinalOutput,
@@ -330,6 +330,23 @@ export function registerAsyncTools(pi: ExtensionAPI, deps: AsyncToolDeps): void 
 		for (const task of tasks.values()) task.controller.abort();
 	});
 
+	// The latest ExtensionContext: click-to-watch opens the watch overlay in
+	// the current window (tool render contexts carry no ui handle).
+	let liveCtx: ExtensionContext | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		liveCtx = ctx;
+	});
+
+	/** Click-to-watch: open the live watch overlay for a child in this window. */
+	const openSubwatchOverlay = (result: { agent?: string; sessionFile?: string; sessionId?: string }): void => {
+		const ctx = liveCtx;
+		const value = result.sessionFile ?? result.sessionId;
+		if (!ctx || !value || ctx.mode !== "tui") return;
+		const sessionFile = resolveSessionFile(ctx.cwd || process.cwd(), value);
+		if (!sessionFile) return;
+		void openWatchOverlay(ctx, { sessionFile, label: result.agent || path.basename(sessionFile) });
+	};
+
 	pi.registerTool({
 		name: "subagent_call",
 		label: "Subagent Call",
@@ -471,7 +488,7 @@ export function registerAsyncTools(pi: ExtensionAPI, deps: AsyncToolDeps): void 
 			const sessionInfo = formatSessionInfo(task.snapshot);
 			if (sessionInfo) lines.push(...sessionInfo.split("\n"));
 			lines.push(`Join with subagent_join { handle: "${handle}" } to block for the result.`);
-			lines.push(`Watch it live with /subwatch ${handle} (or click this block to open a subwatch window).`);
+			lines.push(`Watch it live with /subwatch ${handle} (or click this block to watch it here).`);
 			lines.push("List tasks by status with subagent_list_running / subagent_list_completed / subagent_list_failed / subagent_list_aborted.");
 			return { content: [{ type: "text", text: lines.join("\n") }], details: makeSingleDetails([task.snapshot]) };
 		},
@@ -493,10 +510,10 @@ export function registerAsyncTools(pi: ExtensionAPI, deps: AsyncToolDeps): void 
 			const body = text?.type === "text" ? text.text : "(no output)";
 			if (!r) return new Text(body, 0, 0);
 			const sessionInfo = formatSessionInfo(r);
-			// Clicking the header opens a subwatch window (live overlay in a new pi window).
+			// Clicking the header opens the live watch overlay in this window.
 			const header = new Text(
 				`${theme.fg("success", "▶")} started${sessionInfo ? ` ${theme.fg("dim", sessionInfo.replace(/\n/g, " "))}` : ""}${
-					r.sessionFile || r.sessionId ? theme.fg("muted", "  (click to watch in a new pi window)") : ""
+					r.sessionFile || r.sessionId ? theme.fg("muted", "  (click to watch)") : ""
 				}`,
 				0,
 				0,
@@ -504,7 +521,7 @@ export function registerAsyncTools(pi: ExtensionAPI, deps: AsyncToolDeps): void 
 			if (r.sessionFile || r.sessionId) {
 				const clickable = new MouseRegion(header, (event) => {
 					if (event.type !== "click" || event.button !== "left") return undefined;
-					openWatchWindow({ sessionFile: r.sessionFile, sessionId: r.sessionId });
+					openSubwatchOverlay({ agent: r.agent, sessionFile: r.sessionFile, sessionId: r.sessionId });
 					return { handled: true };
 				});
 				const container = new Container();
@@ -624,17 +641,17 @@ export function registerAsyncTools(pi: ExtensionAPI, deps: AsyncToolDeps): void 
 			const details = result.details as SubagentDetails | undefined;
 			const r = details?.results[0];
 			const icon = details?.isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
-			// Clicking the header opens a subwatch window, same as the
-			// subagent_call block.
+			// Clicking the header opens the live watch overlay in this window,
+			// same as the subagent_call block.
 			const header = new Text(
-				`${icon} joined${r?.sessionFile || r?.sessionId ? theme.fg("muted", "  (click to watch in a new pi window)") : ""}`,
+				`${icon} joined${r?.sessionFile || r?.sessionId ? theme.fg("muted", "  (click to watch)") : ""}`,
 				0,
 				0,
 			);
 			if (r?.sessionFile || r?.sessionId) {
 				const clickable = new MouseRegion(header, (event) => {
 					if (event.type !== "click" || event.button !== "left") return undefined;
-					openWatchWindow({ sessionFile: r.sessionFile, sessionId: r.sessionId });
+					openSubwatchOverlay({ agent: r?.agent, sessionFile: r?.sessionFile, sessionId: r?.sessionId });
 					return { handled: true };
 				});
 				const container = new Container();

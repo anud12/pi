@@ -10,12 +10,11 @@
  * renders that partial message as a live tail — streaming text and tool
  * calls being composed — until the finished entry lands in the session file.
  *
- * Clicking a subagent_call block opens openWatchWindow: a new terminal
- * window running pi with PI_SUBAGENT_WATCH set, where this extension
- * opens the watch overlay for that session automatically.
+ * Clicking a subagent_call / subagent_join result block opens the overlay
+ * for that session in the current window; a window launched with
+ * PI_SUBAGENT_WATCH set opens it automatically on session_start.
  */
 
-import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
@@ -172,6 +171,11 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 			};
 			const bodyHeight = () => viewportHeight() - 4;
 
+			const retireLive = () => {
+				state.live = undefined;
+				state.liveFingerprint = "";
+			};
+
 			const rebuildChat = () => {
 				const task = firstUserText(state.messages);
 				const status: SingleResult["status"] = state.settled
@@ -229,35 +233,14 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 				const settled = readState(target.sessionFile);
 				if (settled?.status && settled.status !== state.settled) {
 					state.settled = settled.status;
-					if (state.live) {
-						state.live = undefined;
-						state.liveFingerprint = "";
-					}
+					if (state.live) retireLive();
 					added = true;
 				}
-				// Live stream: the owner (the child process, via session-mirror)
-				// writes throttled snapshots of the in-flight assistant message
-				// to a side-channel file. Show it as a live tail until the
-				// finished message lands in the session file, or the child settles.
-				try {
-					const raw = fs.readFileSync(streamPathOf(target.sessionFile), "utf8");
-					const snap = raw ? (JSON.parse(raw) as { streaming?: boolean; message?: Message }) : undefined;
-					if (snap?.streaming && snap.message && state.settled === undefined) {
-						const fingerprint = JSON.stringify((snap.message as { content?: unknown }).content ?? "");
-						if (fingerprint !== state.liveFingerprint) {
-							state.liveFingerprint = fingerprint;
-							state.live = snap.message;
-							state.liveBaseline = state.messages.length;
-							added = true;
-						}
-					} else if (state.live && state.messages.length > state.liveBaseline) {
-						// The finished message is in the transcript now.
-						state.live = undefined;
-						state.liveFingerprint = "";
-						added = true;
-					}
-				} catch {
-					/* the side-channel may not exist yet */
+				// A message entry that landed after the live partial was captured
+				// supersedes it.
+				if (state.live && state.messages.length > state.liveBaseline) {
+					retireLive();
+					added = true;
 				}
 				if (added) {
 					rebuildChat();
@@ -270,8 +253,34 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 			// the fallback interval only covers missed filesystem events.
 			const stopTail = watchAndTick(() => target.sessionFile, poll, 1500);
 
+			// Event-driven live stream: the owner (the child process, via the
+			// session-mirror extension) writes throttled snapshots of the
+			// in-flight assistant message to the <session>.stream.json
+			// side-channel. Watch that file the same way — fs.watch wake-ups with
+			// a slow fallback interval — and render the snapshot as a live tail.
+			const readStream = () => {
+				let snap: { streaming?: boolean; message?: Message } | undefined;
+				try {
+					const raw = fs.readFileSync(streamPathOf(target.sessionFile), "utf8");
+					if (raw) snap = JSON.parse(raw) as { streaming?: boolean; message?: Message };
+				} catch {
+					/* the side-channel may not exist yet */
+				}
+				if (!snap?.streaming || !snap.message || state.settled !== undefined) return;
+				const fingerprint = JSON.stringify((snap.message as { content?: unknown }).content ?? "");
+				if (fingerprint === state.liveFingerprint) return;
+				state.liveFingerprint = fingerprint;
+				state.live = snap.message;
+				state.liveBaseline = state.messages.length;
+				rebuildChat();
+				invalidate();
+				tui.requestRender();
+			};
+			const stopStream = watchAndTick(() => streamPathOf(target.sessionFile), readStream, 750);
+
 			const finish = () => {
 				stopTail();
+				stopStream();
 				done(undefined);
 			};
 
@@ -366,65 +375,3 @@ export async function openWatchOverlay(ctx: ExtensionContext, target: WatchTarge
 	);
 }
 
-/** Quote an argument for a shell command line (spaces only). */
-const quoteArg = (arg: string): string => (/[\s"]/.test(arg) ? `"${arg}"` : arg);
-
-/** Build the `pi <args>` command line for a new terminal window. */
-export const piCommand = (args: string[] = []): string => ["pi", ...args].map(quoteArg).join(" ");
-
-/**
- * Spawn `pi <args>` in a new terminal window on the current platform.
- * Returns false when no terminal launcher is known.
- */
-function spawnPiWindow(title: string, args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
-	const command = piCommand(args);
-	try {
-		if (process.platform === "win32") {
-			const child = spawn("cmd.exe", ["/d", "/c", "start", title, "cmd", "/k", command], {
-				env,
-				detached: true,
-				stdio: "ignore",
-			});
-			child.unref();
-			return true;
-		}
-		if (process.platform === "darwin") {
-			const child = spawn("osascript", ["-e", `tell application "Terminal" to do script ${JSON.stringify(command)}`], {
-				env,
-				detached: true,
-				stdio: "ignore",
-			});
-			child.unref();
-			return true;
-		}
-		for (const [launcher, prefix] of [
-			["gnome-terminal", ["--"]],
-			["konsole", ["-e"]],
-			["xterm", ["-e"]],
-		] as const) {
-			try {
-				const child = spawn(launcher, [...prefix, ...["pi", ...args]], { env, detached: true, stdio: "ignore" });
-				child.on("error", () => {});
-				child.unref();
-				return true;
-			} catch {
-				/* try the next launcher */
-			}
-		}
-	} catch {
-		/* fall through */
-	}
-	return false;
-}
-
-/**
- * Open the live feed overlay in a new terminal window: a fresh pi runs with
- * PI_SUBAGENT_WATCH set, and the extension opens the watch overlay there.
- * Returns false when no terminal launcher is known (use /subwatch instead).
- */
-export function openWatchWindow(target: { sessionFile?: string; sessionId?: string; handle?: string }): boolean {
-	const value = target.sessionFile ?? target.sessionId;
-	if (!value) return false;
-	const title = `Pi watch ${target.handle ?? ""}`.trim();
-	return spawnPiWindow(title, [], { ...process.env, PI_SUBAGENT_WATCH: value });
-}
